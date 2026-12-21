@@ -1,0 +1,19 @@
+# postgres_exporter 自定义查询骨架。
+# TODO: 按 PostgreSQL 版本和实验表结构补充正式 SQL，并验证指标名称。
+pgslowgen_table_stats:
+  query: |
+    SELECT
+      current_database() AS datname,
+      COALESCE(SUM(seq_scan), 0) AS seq_scan,
+      COALESCE(SUM(seq_tup_read), 0) AS seq_tup_read,
+      COALESCE(SUM(idx_scan), 0) AS idx_scan,
+      COALESCE(SUM(n_dead_tup), 0) AS dead_tuples,
+      COALESCE(SUM(n_live_tup), 0) AS live_tuples
+    FROM pg_stat_user_tables;
+  metrics:
+    - datname: {usage: "LABEL", description: "数据库名称"}
+    - seq_scan: {usage: "COUNTER", description: "顺序扫描次数"}
+    - seq_tup_read: {usage: "COUNTER", description: "顺序扫描读取行数"}
+    - idx_scan: {usage: "COUNTER", description: "索引扫描次数"}
+    - dead_tuples: {usage: "GAUGE", description: "死元组数量"}
+    - live_tuples: {usage: "GAUGE", description: "活元组数量"}

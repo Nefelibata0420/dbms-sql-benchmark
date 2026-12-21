@@ -1,0 +1,10 @@
+mechanism_id: missing_index
+title: 索引缺失
+family: sql_self
+layer: logical
+handler: missing_index
+expect_signals: [pg.seq_scan, pg.seq_tup_read]
+param_space:
+  rows: {levels: [10000, 50000, 100000, 200000], intensity: true}
+  selectivity: {levels: [0.1, 0.05, 0.02, 0.01], intensity: true}
+

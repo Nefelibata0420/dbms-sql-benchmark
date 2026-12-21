@@ -1,0 +1,6 @@
+env_id: docker_pg
+host: postgres
+port: 5432
+dbname: dbslowgen
+user: postgres
+password: postgres

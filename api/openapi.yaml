@@ -1,0 +1,572 @@
+openapi: 3.1.0
+info:
+  title: DBMS-SQL Benchmark API
+  version: 1.0.0
+  description: 面向 PostgreSQL 慢 SQL benchmark 的前后端接口契约。
+servers:
+  - url: /api/v1
+tags:
+  - name: system
+  - name: mechanisms
+  - name: scenarios
+  - name: runs
+  - name: samples
+  - name: datasets
+  - name: analysis
+paths:
+  /system/health:
+    get:
+      tags: [system]
+      operationId: getHealth
+      responses:
+        '200':
+          description: 系统健康状态
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthResponse'
+  /system/capabilities:
+    get:
+      tags: [system]
+      operationId: getCapabilities
+      responses:
+        '200':
+          description: 系统能力
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Envelope'
+  /mechanisms:
+    get:
+      tags: [mechanisms]
+      operationId: listMechanisms
+      responses:
+        '200':
+          description: 机理列表
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MechanismListResponse'
+  /mechanisms/{mechanism_id}:
+    get:
+      tags: [mechanisms]
+      operationId: getMechanism
+      parameters:
+        - $ref: '#/components/parameters/MechanismId'
+      responses:
+        '200':
+          description: 机理详情
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MechanismResponse'
+  /metrics/catalog:
+    get:
+      tags: [system]
+      operationId: listMetrics
+      responses:
+        '200':
+          description: 核心指标目录
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Envelope'
+  /metrics/snapshot:
+    get:
+      tags: [system]
+      operationId: getMetricsSnapshot
+      responses:
+        '200':
+          description: Prometheus 主通道最新指标
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Envelope'
+  /scenarios:
+    get:
+      tags: [scenarios]
+      operationId: listScenarios
+      responses:
+        '200':
+          $ref: '#/components/responses/ScenarioList'
+    post:
+      tags: [scenarios]
+      operationId: createScenario
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ScenarioInput'
+      responses:
+        '201':
+          $ref: '#/components/responses/Scenario'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+  /scenarios/{scenario_id}:
+    get:
+      tags: [scenarios]
+      operationId: getScenario
+      parameters:
+        - $ref: '#/components/parameters/ScenarioId'
+      responses:
+        '200':
+          $ref: '#/components/responses/Scenario'
+    put:
+      tags: [scenarios]
+      operationId: updateScenario
+      parameters:
+        - $ref: '#/components/parameters/ScenarioId'
+        - $ref: '#/components/parameters/Version'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ScenarioInput'
+      responses:
+        '200':
+          $ref: '#/components/responses/Scenario'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /scenarios/{scenario_id}/validate:
+    post:
+      tags: [scenarios]
+      operationId: validateScenario
+      parameters:
+        - $ref: '#/components/parameters/ScenarioId'
+      responses:
+        '200':
+          $ref: '#/components/responses/EnvelopeResponse'
+  /scenarios/{scenario_id}/preview:
+    post:
+      tags: [scenarios]
+      operationId: previewScenario
+      parameters:
+        - $ref: '#/components/parameters/ScenarioId'
+      responses:
+        '200':
+          $ref: '#/components/responses/EnvelopeResponse'
+  /runs:
+    get:
+      tags: [runs]
+      operationId: listRuns
+      responses:
+        '200':
+          $ref: '#/components/responses/EnvelopeResponse'
+    post:
+      tags: [runs]
+      operationId: createRun
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RunInput'
+      responses:
+        '201':
+          $ref: '#/components/responses/Run'
+  /runs/{run_id}:
+    get:
+      tags: [runs]
+      operationId: getRun
+      parameters:
+        - $ref: '#/components/parameters/RunId'
+      responses:
+        '200':
+          $ref: '#/components/responses/Run'
+  /runs/{run_id}/start:
+    post:
+      tags: [runs]
+      operationId: startRun
+      parameters:
+        - $ref: '#/components/parameters/RunId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '202':
+          $ref: '#/components/responses/Run'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /runs/{run_id}/pause:
+    post:
+      tags: [runs]
+      operationId: pauseRun
+      parameters:
+        - $ref: '#/components/parameters/RunId'
+      responses:
+        '202':
+          $ref: '#/components/responses/Run'
+  /runs/{run_id}/resume:
+    post:
+      tags: [runs]
+      operationId: resumeRun
+      parameters:
+        - $ref: '#/components/parameters/RunId'
+      responses:
+        '202':
+          $ref: '#/components/responses/Run'
+  /runs/{run_id}/cancel:
+    post:
+      tags: [runs]
+      operationId: cancelRun
+      parameters:
+        - $ref: '#/components/parameters/RunId'
+      responses:
+        '202':
+          $ref: '#/components/responses/Run'
+  /runs/{run_id}/retry:
+    post:
+      tags: [runs]
+      operationId: retryRun
+      parameters:
+        - $ref: '#/components/parameters/RunId'
+      responses:
+        '202':
+          $ref: '#/components/responses/Run'
+  /runs/{run_id}/samples:
+    get:
+      tags: [runs]
+      operationId: listRunSamples
+      parameters:
+        - $ref: '#/components/parameters/RunId'
+      responses:
+        '200':
+          $ref: '#/components/responses/EnvelopeResponse'
+  /runs/{run_id}/events:
+    get:
+      tags: [runs]
+      operationId: streamRunEvents
+      parameters:
+        - $ref: '#/components/parameters/RunId'
+      responses:
+        '200':
+          description: Server-Sent Events
+          content:
+            text/event-stream:
+              schema:
+                type: string
+  /runs/{run_id}/artifacts:
+    get:
+      tags: [runs]
+      operationId: listRunArtifacts
+      parameters:
+        - $ref: '#/components/parameters/RunId'
+      responses:
+        '200':
+          $ref: '#/components/responses/EnvelopeResponse'
+  /samples/{sample_id}:
+    get:
+      tags: [samples]
+      operationId: getSample
+      parameters:
+        - $ref: '#/components/parameters/SampleId'
+      responses:
+        '200':
+          $ref: '#/components/responses/Sample'
+  /samples/{sample_id}/timeline:
+    get:
+      tags: [samples]
+      operationId: getSampleTimeline
+      parameters:
+        - $ref: '#/components/parameters/SampleId'
+      responses:
+        '200':
+          $ref: '#/components/responses/EnvelopeResponse'
+  /samples/{sample_id}/execution:
+    get:
+      tags: [samples]
+      operationId: getSampleExecution
+      parameters:
+        - $ref: '#/components/parameters/SampleId'
+      responses:
+        '200':
+          $ref: '#/components/responses/EnvelopeResponse'
+  /samples/{sample_id}/metrics:
+    get:
+      tags: [samples]
+      operationId: getSampleMetrics
+      parameters:
+        - $ref: '#/components/parameters/SampleId'
+      responses:
+        '200':
+          $ref: '#/components/responses/EnvelopeResponse'
+  /samples/{sample_id}/sql:
+    get:
+      tags: [samples]
+      operationId: getSampleSql
+      parameters:
+        - $ref: '#/components/parameters/SampleId'
+      responses:
+        '200':
+          $ref: '#/components/responses/EnvelopeResponse'
+  /samples/{sample_id}/rejudge:
+    post:
+      tags: [samples]
+      operationId: rejudgeSample
+      parameters:
+        - $ref: '#/components/parameters/SampleId'
+      responses:
+        '202':
+          $ref: '#/components/responses/EnvelopeResponse'
+  /datasets:
+    get:
+      tags: [datasets]
+      operationId: listDatasets
+      responses:
+        '200':
+          $ref: '#/components/responses/EnvelopeResponse'
+    post:
+      tags: [datasets]
+      operationId: createDataset
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DatasetInput'
+      responses:
+        '202':
+          $ref: '#/components/responses/EnvelopeResponse'
+  /datasets/{dataset_id}/validate:
+    post:
+      tags: [datasets]
+      operationId: validateDataset
+      parameters:
+        - $ref: '#/components/parameters/DatasetId'
+      responses:
+        '202':
+          $ref: '#/components/responses/EnvelopeResponse'
+  /datasets/{dataset_id}:
+    get:
+      tags: [datasets]
+      operationId: getDataset
+      parameters:
+        - $ref: '#/components/parameters/DatasetId'
+      responses:
+        '200':
+          $ref: '#/components/responses/EnvelopeResponse'
+  /datasets/{dataset_id}/export:
+    get:
+      tags: [datasets]
+      operationId: exportDataset
+      parameters:
+        - $ref: '#/components/parameters/DatasetId'
+        - name: format
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [json, csv, parquet]
+      responses:
+        '200':
+          description: 数据集文件
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+  /analysis/jobs:
+    post:
+      tags: [analysis]
+      operationId: createAnalysisJob
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AnalysisInput'
+      responses:
+        '202':
+          $ref: '#/components/responses/EnvelopeResponse'
+  /analysis/jobs/{job_id}:
+    get:
+      tags: [analysis]
+      operationId: getAnalysisJob
+      parameters:
+        - name: job_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          $ref: '#/components/responses/EnvelopeResponse'
+  /reports:
+    get:
+      tags: [analysis]
+      operationId: listReports
+      responses:
+        '200':
+          $ref: '#/components/responses/EnvelopeResponse'
+  /reports/{report_id}:
+    get:
+      tags: [analysis]
+      operationId: getReport
+      parameters:
+        - name: report_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          $ref: '#/components/responses/EnvelopeResponse'
+  /reports/{report_id}/artifacts:
+    get:
+      tags: [analysis]
+      operationId: listReportArtifacts
+      parameters:
+        - name: report_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          $ref: '#/components/responses/EnvelopeResponse'
+components:
+  parameters:
+    ScenarioId: {name: scenario_id, in: path, required: true, schema: {type: string}}
+    RunId: {name: run_id, in: path, required: true, schema: {type: string}}
+    SampleId: {name: sample_id, in: path, required: true, schema: {type: string}}
+    DatasetId: {name: dataset_id, in: path, required: true, schema: {type: string}}
+    MechanismId: {name: mechanism_id, in: path, required: true, schema: {type: string}}
+    Version: {name: version, in: query, required: true, schema: {type: integer, minimum: 1}}
+    IdempotencyKey: {name: Idempotency-Key, in: header, required: false, schema: {type: string}}
+  responses:
+    EnvelopeResponse:
+      description: 统一响应
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Envelope'
+    Scenario:
+      description: 场景资源
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Envelope'
+    ScenarioList:
+      description: 场景列表
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Envelope'
+    Run:
+      description: 运行资源
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Envelope'
+    Sample:
+      description: 样本资源
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Envelope'
+    ValidationError:
+      description: 参数校验失败
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    Conflict:
+      description: 状态或版本冲突
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+  schemas:
+    Envelope:
+      type: object
+      required: [request_id, data]
+      properties:
+        request_id: {type: string}
+        data: {}
+        meta: {type: object}
+    ErrorResponse:
+      type: object
+      required: [request_id, error]
+      properties:
+        request_id: {type: string}
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: {type: string}
+            message: {type: string}
+            details: {type: object}
+    HealthResponse:
+      allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data:
+              type: object
+              properties:
+                status: {type: string, enum: [healthy, degraded, unavailable]}
+                components: {type: object, additionalProperties: {type: string}}
+    Mechanism:
+      type: object
+      required: [mechanism_id, title, family, layer, handler, param_space]
+      properties:
+        mechanism_id: {type: string}
+        title: {type: string}
+        family: {type: string}
+        layer: {type: string}
+        handler: {type: string}
+        param_space: {type: object}
+        expect_signals: {type: array, items: {type: object}}
+    MechanismListResponse:
+      allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data:
+              type: object
+              properties:
+                items: {type: array, items: {$ref: '#/components/schemas/Mechanism'}}
+    MechanismResponse:
+      allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data: {$ref: '#/components/schemas/Mechanism'}
+    ScenarioInput:
+      type: object
+      required: [name, env_id, mechanisms]
+      properties:
+        name: {type: string}
+        env_id: {type: string}
+        mechanisms: {type: array, items: {type: object}}
+        repeats: {type: integer, minimum: 1}
+        warmup_rounds: {type: integer, minimum: 0}
+        baseline_rounds: {type: integer, minimum: 1}
+        target_rounds: {type: integer, minimum: 1}
+        recover_ms: {type: integer, minimum: 0}
+        collect_id: {type: string}
+    RunInput:
+      type: object
+      required: [scenario_id]
+      properties:
+        scenario_id: {type: string}
+        execution_mode: {type: string, enum: [preview, dry_run, benchmark]}
+        sample_filter: {type: object}
+        dry_run: {type: boolean}
+        notes: {type: string}
+    DatasetInput:
+      type: object
+      required: [source_run_ids]
+      properties:
+        source_run_ids: {type: array, items: {type: string}, minItems: 1}
+        filters: {type: object}
+        name: {type: string}
+    AnalysisInput:
+      type: object
+      required: [dataset_id, analysis_types]
+      properties:
+        dataset_id: {type: string}
+        analysis_types: {type: array, items: {type: string, enum: [diversity_b, response_c, validity, diagnosis_model]}}
+        split_strategy: {type: string, enum: [random, leave_one_mechanism_out, leave_one_intensity_band_out]}

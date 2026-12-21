@@ -1,0 +1,4 @@
+collect_id: default
+interval_ms: 1000
+primary: prometheus
+fallback: [pg_stat, pg_stat_statements, psutil]

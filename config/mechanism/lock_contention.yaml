@@ -1,0 +1,10 @@
+mechanism_id: lock_contention
+title: 锁竞争
+family: sql_interaction
+layer: logical
+handler: lock_contention
+expect_signals: [pg.lock_waits, pg.wait_event_locks]
+param_space:
+  hold_ms: {levels: [100, 500, 2000, 5000], intensity: true}
+  n_waiters: {levels: [1, 2, 4, 8], intensity: true}
+

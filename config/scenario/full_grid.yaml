@@ -1,0 +1,10 @@
+scenario_id: full_grid
+env: docker_pg
+samples_per_mechanism: 4
+mechanisms:
+  - {id: missing_index, enabled: true}
+  - {id: too_many_indexes, enabled: true}
+  - {id: cpu_contention, enabled: true}
+  - {id: io_contention, enabled: true}
+  - {id: version_chain, enabled: true}
+  - {id: lock_contention, enabled: true}

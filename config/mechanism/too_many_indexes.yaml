@@ -1,0 +1,10 @@
+mechanism_id: too_many_indexes
+title: 索引过多
+family: sql_self
+layer: logical
+handler: too_many_indexes
+expect_signals: [pg.index_size_bytes, os.disk.write_bytes]
+param_space:
+  n_indexes: {levels: [1, 2, 4, 8], intensity: true}
+  batch_rows: {levels: [100, 500, 1000, 5000], intensity: true}
+

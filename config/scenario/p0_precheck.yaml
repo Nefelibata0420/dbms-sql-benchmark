@@ -1,0 +1,16 @@
+scenario_id: p0_precheck
+env: docker_pg
+samples_per_mechanism: 2
+mechanisms:
+  - id: missing_index
+    enabled: true
+    levels: [0, 3]
+  - id: cpu_contention
+    enabled: true
+    levels: [0, 3]
+  - id: io_contention
+    enabled: true
+    levels: [0, 3]
+  - id: lock_contention
+    enabled: true
+    levels: [0, 3]

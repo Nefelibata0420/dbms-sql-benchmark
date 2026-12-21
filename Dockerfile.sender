@@ -1,0 +1,10 @@
+FROM python:3.11-slim
+WORKDIR /app
+COPY pyproject.toml README.md ./
+RUN pip install --no-cache-dir PyYAML>=6.0 pydantic>=2.6 "psycopg[binary]>=3.1" psutil>=5.9 pytest>=8.0 ruff>=0.5
+COPY src ./src
+COPY config ./config
+COPY schema ./schema
+COPY tests ./tests
+RUN pip install --no-cache-dir --no-deps -e .
+ENTRYPOINT ["python", "-m", "dbslowgen"]

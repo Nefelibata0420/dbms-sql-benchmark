@@ -1,0 +1,10 @@
+mechanism_id: version_chain
+title: 版本链
+family: sql_interaction
+layer: physical
+handler: version_chain
+expect_signals: [pg.dead_tuples, pg.table_size_bytes]
+param_space:
+  chain_length: {levels: [1, 5, 20, 50], intensity: true}
+  touch_ratio: {levels: [0.01, 0.05, 0.1, 0.2], intensity: true}
+

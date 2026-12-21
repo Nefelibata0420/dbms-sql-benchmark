@@ -1,0 +1,6 @@
+env_id: local_pg
+host: 127.0.0.1
+port: 5432
+dbname: dbslowgen
+user: postgres
+password: ""

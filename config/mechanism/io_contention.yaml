@@ -1,0 +1,12 @@
+mechanism_id: io_contention
+title: IO 竞争
+family: resource
+layer: physical
+handler: io_contention
+expect_signals: [os.disk.write_bytes, os.io.wait_percent]
+param_space:
+  n_workers: {levels: [1, 2, 4, 8], intensity: true}
+  batch_rows: {levels: [100, 500, 2000, 8000], intensity: true}
+  payload_bytes: {levels: [256, 1024, 4096, 16384], intensity: true}
+  operation: {levels: [update, update, insert, update], intensity: false}
+

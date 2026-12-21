@@ -1,0 +1,10 @@
+mechanism_id: cpu_contention
+title: CPU 竞争
+family: resource
+layer: physical
+handler: cpu_contention
+expect_signals: [os.cpu.percent, os.cpu.load1]
+param_space:
+  n_workers: {levels: [1, 2, 4, 8], intensity: true}
+  duty_cycle: {levels: [0.25, 0.5, 0.75, 1.0], intensity: true}
+

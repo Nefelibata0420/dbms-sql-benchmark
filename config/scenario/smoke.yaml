@@ -1,0 +1,8 @@
+scenario_id: smoke
+env: local_pg
+samples_per_mechanism: 1
+mechanisms:
+  - id: missing_index
+    enabled: true
+    levels: [0]
+    repeats: 1

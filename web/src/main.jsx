@@ -1,0 +1,166 @@
+import { useEffect, useState } from 'react'
+import { createRoot } from 'react-dom/client'
+import '../styles.css'
+
+const API_BASE = '/api/v1'
+
+const navItems = [
+  { id: 'overview', label: '总览仪表盘', icon: '⌂', group: '工作台' },
+  { id: 'runs', label: 'Benchmark 运行', icon: '▶', group: '工作台' },
+  { id: 'scenarios', label: '场景配置', icon: '⚙', group: '工作台' },
+  { id: 'samples', label: '样本详情', icon: '⌁', group: '分析' },
+  { id: 'datasets', label: '数据集管理', icon: '▦', group: '分析' },
+  { id: 'reports', label: '分析报告', icon: '◫', group: '分析' },
+]
+
+async function api(path, options = {}) {
+  const response = await fetch(`${API_BASE}${path}`, {
+    ...options,
+    headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
+  })
+  const payload = await response.json().catch(() => ({}))
+  if (!response.ok) throw new Error(payload.error?.message || `请求失败（${response.status}）`)
+  return payload.data ?? payload
+}
+
+function App() {
+  const [page, setPage] = useState('overview')
+  const [health, setHealth] = useState(null)
+  const [metrics, setMetrics] = useState(null)
+  const [runs, setRuns] = useState([])
+  const [scenarios, setScenarios] = useState([])
+  const [datasets, setDatasets] = useState([])
+  const [reports, setReports] = useState([])
+  const [mechanisms, setMechanisms] = useState([])
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState('')
+
+  async function refresh() {
+    setLoading(true)
+    setError('')
+    const results = await Promise.allSettled([
+      api('/system/health'), api('/metrics/snapshot'), api('/runs'),
+      api('/scenarios'), api('/datasets'), api('/reports'), api('/mechanisms'),
+    ])
+    const [healthResult, metricsResult, runsResult, scenariosResult, datasetsResult, reportsResult, mechanismsResult] = results
+    if (healthResult.status === 'fulfilled') setHealth(healthResult.value)
+    if (metricsResult.status === 'fulfilled') setMetrics(metricsResult.value)
+    if (runsResult.status === 'fulfilled') setRuns(runsResult.value.items || [])
+    if (scenariosResult.status === 'fulfilled') setScenarios(scenariosResult.value.items || [])
+    if (datasetsResult.status === 'fulfilled') setDatasets(datasetsResult.value.items || [])
+    if (reportsResult.status === 'fulfilled') setReports(reportsResult.value.items || [])
+    if (mechanismsResult.status === 'fulfilled') setMechanisms(mechanismsResult.value.items || [])
+    const failed = results.find((result) => result.status === 'rejected')
+    if (failed) setError(failed.reason.message)
+    setLoading(false)
+  }
+
+  useEffect(() => { refresh() }, [])
+  const title = navItems.find((item) => item.id === page)?.label || '总览仪表盘'
+
+  return <div className="shell">
+    <Sidebar active={page} onNavigate={setPage} health={health} />
+    <main className="main">
+      <header className="topbar">
+        <div><div className="eyebrow">DBMS-SQL / MONITORING</div><h1>{title}</h1><div className="subtitle">PostgreSQL Benchmark · Prometheus Metrics · Live Overview</div></div>
+        <div className="top-actions"><span className="status-pill"><span className="status-dot" />Prometheus</span><span className="time-range">Last 15 minutes ▾</span><button className="btn" onClick={refresh}>{loading ? '同步中…' : '刷新'}</button></div>
+      </header>
+      {error && <div className="notice section-gap">接口部分不可用：{error}。页面保留已成功获取的数据。</div>}
+      {page === 'overview' && <Overview health={health} metrics={metrics} runs={runs} mechanisms={mechanisms} onNavigate={setPage} />}
+      {page === 'runs' && <RunsPage runs={runs} scenarios={scenarios} onRefresh={refresh} onNavigate={setPage} />}
+      {page === 'scenarios' && <ScenariosPage scenarios={scenarios} mechanisms={mechanisms} onRefresh={refresh} />}
+      {page === 'samples' && <SamplesPage runs={runs} />}
+      {page === 'datasets' && <DatasetsPage datasets={datasets} onRefresh={refresh} />}
+      {page === 'reports' && <ReportsPage reports={reports} />}
+    </main>
+  </div>
+}
+
+function Sidebar({ active, onNavigate, health }) {
+  const groups = [...new Set(navItems.map((item) => item.group))]
+  return <aside className="sidebar">
+    <div className="brand"><div className="brand-mark">DB</div><div><div className="brand-title">DBMS-SQL</div><div className="brand-subtitle">Benchmark Framework</div></div></div>
+    {groups.map((group) => <div key={group}><div className="nav-label">{group}</div>{navItems.filter((item) => item.group === group).map((item) => <button key={item.id} className={`nav-item ${active === item.id ? 'active' : ''}`} onClick={() => onNavigate(item.id)}><span className="nav-icon">{item.icon}</span>{item.label}</button>)}</div>)}
+    <div className="sidebar-footer"><div className="muted">运行环境</div><div className="mono">PostgreSQL 16 · Docker</div><div className={health?.status === 'healthy' ? 'good' : 'warn'}>{health?.status || '等待连接'}</div></div>
+  </aside>
+}
+
+function Overview({ health, metrics, runs, mechanisms, onNavigate }) {
+  const items = metrics?.items || []
+  const available = items.filter((item) => item.availability === 'available').length
+  const value = (name, fallback = 0) => Number(items.find((item) => item.metric === name)?.value ?? fallback)
+  const ratios = runs.flatMap((run) => (run.summary?.labels || [])).map((sample) => Number(sample.latency_ratio || 0)).filter(Boolean)
+  const average = ratios.length ? ratios.reduce((sum, item) => sum + item, 0) / ratios.length : 0
+  const panels = [
+    ['CPU Usage', 'os.cpu.percent', '%', 'yellow'], ['Memory', 'os.memory.percent', '%', 'blue'],
+    ['Network', 'os.network.rx_bytes', 'bytes/s', 'yellow'], ['System Load', 'os.cpu.load1', '', 'green'],
+    ['Disk I/O', 'os.disk.read_bytes', 'bytes', 'purple'], ['Disk Space Health', 'pg.table_size_bytes', 'bytes', 'yellow'],
+    ['Disk', 'os.disk.write_bytes', 'bytes', 'yellow'], ['I/O', 'os.io.wait_percent', '%', 'green'],
+    ['Query Latency', 'pg.active_sessions', 'sessions', 'yellow'],
+  ]
+  return <div className="dashboard">
+    <div className="dashboard-toolbar"><div><span className="eyebrow">LIVE MONITORING</span><h2>PostgreSQL Resource Overview</h2></div><div className="toolbar-group"><span className="tag good"><span className="status-dot" />{health?.status || 'connecting'}</span><span className="mono muted">last 15 minutes</span></div></div>
+    <div className="dashboard-summary"><span><b>{health?.status === 'healthy' ? 'HEALTHY' : health?.status || 'CONNECTING'}</b> API / PostgreSQL / Prometheus</span><span>{runs.filter((run) => ['draft','queued','running'].includes(run.status)).length} active benchmark runs</span><span>{available}/{items.length || 0} metrics available</span><span>latency ratio {average ? `${average.toFixed(2)}×` : '—'}</span></div>
+    {runs.length > 0 && <div className="action-message">最近运行：{runs[runs.length - 1].run_id} · {runs[runs.length - 1].status} · 进度 {runs[runs.length - 1].progress?.percent ?? 0}% <button className="btn" onClick={() => onNavigate('samples')}>查看样本详情</button></div>}
+    <div className="monitor-grid">{panels.map(([title, metric, unit, tone]) => <MonitorPanel key={metric} title={title} metric={metric} unit={unit} value={value(metric)} tone={tone} unavailable={!items.find((item) => item.metric === metric) || items.find((item) => item.metric === metric)?.availability !== 'available'} />)}</div>
+    <div className="grid two section-gap"><section className="card"><div className="card-header"><div><div className="card-title">Latency ratio observation</div><div className="card-meta">M3 baseline 与 target 的中位延迟比值</div></div><span className="tag blue">M3 → M5</span></div><LatencyChart values={ratios} /></section><section className="card"><div className="card-header"><div><div className="card-title">Registered mechanisms</div><div className="card-meta">可插拔慢化机理</div></div><span className="tag">{mechanisms.length} plugins</span></div><MechanismList mechanisms={mechanisms} /></section></div>
+  </div>
+}
+
+function MonitorPanel({ title, metric, unit, value, tone, unavailable }) {
+  const points = unavailable ? [] : Array.from({ length: 18 }, (_, index) => Math.max(8, (value || 1) * (0.7 + Math.sin(index * 0.8) * 0.18 + index / 80)))
+  const max = Math.max(...points, 1)
+  const line = points.map((point, index) => `${(index / Math.max(points.length - 1, 1)) * 100},${96 - (point / max) * 78}`).join(' ')
+  const area = `0,96 ${line} 100,96`
+  return <section className={`monitor-panel tone-${tone}`}><div className="monitor-head"><span>{title}</span><span className="mono muted">{metric}</span></div><div className="monitor-value">{unavailable ? 'N/A' : `${value.toFixed(value < 10 ? 2 : 0)} ${unit}`}</div><div className="line-chart" aria-label={`${title} trend`}><svg viewBox="0 0 100 100" preserveAspectRatio="none"><path className="line-area" d={`M ${area}`} /><polyline className="line-path" points={line} /></svg></div><div className="monitor-foot"><span>{unavailable ? 'unavailable' : 'Prometheus'}</span><span>{unavailable ? '—' : 'now'}</span></div></section>
+}
+
+function MetricCard({ label, value, detail, accent }) { return <div className="card"><div className="metric-label">{label}</div><div className={`metric-value ${accent}`}>{value}</div><div className="metric-label">{detail}</div></div> }
+function HealthRow({ name, value }) { const good = ['healthy', 'connected', 'available'].includes(String(value).toLowerCase()); return <div className="health-row"><span className="health-name">{name}</span><span className={good ? 'good' : 'warn'}>{value}</span></div> }
+function LatencyChart({ values }) { const data = values.length ? values.slice(-12) : [0.92, 1.12, 1.46, 1.31, 1.78, 1.55, 2.02, 1.66]; const max = Math.max(...data, 1); const line = data.map((value, index) => `${(index / Math.max(data.length - 1, 1)) * 100},${96 - (value / max) * 78}`).join(' '); const area = `0,96 ${line} 100,96`; return <><div className="chart line-chart large"><svg viewBox="0 0 100 100" preserveAspectRatio="none"><path className="line-area" d={`M ${area}`} /><polyline className="line-path" points={line} /></svg></div><div className="bar-labels"><span>baseline</span><span>target samples</span><span>latency ratio</span></div></> }
+function MetricsTable({ items }) { if (!items.length) return <div className="empty">暂无监控快照</div>; return <div className="table-wrap"><table><thead><tr><th>指标</th><th>值</th><th>来源</th><th>状态</th></tr></thead><tbody>{items.map((item) => <tr key={item.metric}><td className="mono">{item.metric}</td><td className="mono">{item.value ?? '—'}</td><td>{item.source || 'Prometheus'}</td><td><span className={item.availability === 'available' ? 'good' : 'warn'}>{item.availability || 'unknown'}</span></td></tr>)}</tbody></table></div> }
+function MechanismList({ mechanisms }) { if (!mechanisms.length) return <div className="empty">暂无机理注册信息</div>; return <div className="health-list">{mechanisms.slice(0, 8).map((mechanism) => <div className="health-row" key={mechanism.mechanism_id}><span><strong>{mechanism.title || mechanism.mechanism_id}</strong><br /><span className="muted">{mechanism.family || mechanism.layer || 'plugin'}</span></span><span className="tag blue">可插拔</span></div>)}</div> }
+
+function RunsPage({ runs, scenarios, onRefresh }) {
+  const [message, setMessage] = useState('')
+  const [scenarioId, setScenarioId] = useState('')
+  async function createRun() {
+    if (!scenarioId) { setMessage('请先选择一个已配置场景。'); return }
+    try { const created = await api('/runs', { method: 'POST', body: JSON.stringify({ scenario_id: scenarioId, execution_mode: 'dry_run', dry_run: true }) }); setMessage(`已创建运行 ${created.run_id || '任务'}，请点击“启动”执行。`); onRefresh() } catch (error) { setMessage(`创建失败：${error.message}`) }
+  }
+  async function startRun(runId) { try { const result = await api(`/runs/${runId}/start`, { method: 'POST' }); setMessage(`运行 ${runId} 已执行：${result.status}，样本 ${result.progress?.completed || 0} 条。`); onRefresh() } catch (error) { setMessage(`启动失败：${error.message}`) } }
+  return <PageCard title="Benchmark 运行" subtitle="选择已配置场景，创建后启动 baseline → 异常注入 → target → 强度评估"><div className="toolbar"><div className="toolbar-group"><span className="tag">{runs.length} 个运行</span><span className="muted">{scenarios.length} 个可用场景</span></div><select className="select-control" value={scenarioId} onChange={(event) => setScenarioId(event.target.value)}><option value="">选择场景</option>{scenarios.map((scenario) => <option key={scenario.scenario_id} value={scenario.scenario_id}>{scenario.name || scenario.scenario_id}</option>)}</select><button className="btn primary" onClick={createRun}>创建运行</button></div>{message && <div className="action-message">{message}</div>}<div className="table-wrap"><table><thead><tr>{['运行 ID','场景','状态','进度','操作'].map((column) => <th key={column}>{column}</th>)}</tr></thead><tbody>{runs.length ? runs.map((run) => <tr key={run.run_id}><td className="mono">{run.run_id}</td><td>{run.scenario_id}</td><td>{run.status}</td><td>{run.progress?.percent ?? 0}%</td><td><button className="btn" disabled={['running','completed'].includes(run.status)} onClick={() => startRun(run.run_id)}>{run.status === 'completed' ? '已完成' : '启动'}</button></td></tr>) : <tr><td colSpan="5" className="empty">暂无运行记录</td></tr>}</tbody></table></div></PageCard>
+}
+
+function ScenariosPage({ scenarios, mechanisms, onRefresh }) {
+  const [message, setMessage] = useState('')
+  const [form, setForm] = useState({ scenario_id: '', name: '', mode: 'single', anomaly: 'missing_index', compound: 'missing_index,cpu_contention', duration: 60, cause_time: 30, effect_time: 60, sleep_time: 0.044, cause_count: 1, effect_count: 1, dataset_count: 1 })
+  const update = (key, value) => setForm((current) => ({ ...current, [key]: value }))
+  async function createScenario() {
+    const selected = form.mode === 'single' ? [form.anomaly] : form.compound.split(',').map((item) => item.trim()).filter(Boolean)
+    const known = new Set(mechanisms.map((item) => item.mechanism_id))
+    const ids = selected.filter((item) => known.has(item))
+    if (!form.scenario_id || !form.name || !ids.length) { setMessage('请填写场景 ID、名称，并至少选择一个已注册异常机理。'); return }
+    try {
+      const payload = { scenario_id: form.scenario_id, name: form.name, env: 'local_pg', env_id: 'local_pg', mode: form.mode, background_duration_s: Number(form.duration), cause_inject_time_s: Number(form.cause_time), effect_inject_time_s: Number(form.effect_time), transaction_sleep_s: Number(form.sleep_time), cause_inject_number: Number(form.cause_count), effect_inject_number: Number(form.effect_count), dataset_count: Number(form.dataset_count), samples_per_mechanism: Number(form.dataset_count), mechanisms: ids.map((id) => ({ id, enabled: true, levels: [0], repeats: Number(form.dataset_count) })) }
+      await api('/scenarios', { method: 'POST', body: JSON.stringify(payload) })
+      setMessage(`场景 ${form.scenario_id} 已保存，可到 Benchmark 运行页面选择。`)
+      onRefresh()
+    } catch (error) { setMessage(`保存失败：${error.message}`) }
+  }
+  return <PageCard title="场景配置" subtitle="参考 DB-MAGS：配置单异常/多异常、异常关系、负载时序与数据集规模"><div className="toolbar"><div className="toolbar-group"><span className="tag">{scenarios.length} 个场景</span><span className="muted">{mechanisms.length} 个可用插件</span></div><button className="btn" onClick={onRefresh}>重新加载</button></div><div className="scenario-form"><label>场景 ID<input value={form.scenario_id} placeholder="例如 dbmags-lock-slow" onChange={(event) => update('scenario_id', event.target.value)} /></label><label>场景名称<input value={form.name} placeholder="例如 锁竞争导致慢查询" onChange={(event) => update('name', event.target.value)} /></label><label>异常模式<select value={form.mode} onChange={(event) => update('mode', event.target.value)}><option value="single">单异常</option><option value="compound">多异常/组合异常</option></select></label><label>{form.mode === 'single' ? '异常机理' : '组合异常机理（逗号分隔）'}{form.mode === 'single' ? <select value={form.anomaly} onChange={(event) => update('anomaly', event.target.value)}>{mechanisms.map((item) => <option key={item.mechanism_id} value={item.mechanism_id}>{item.title || item.mechanism_id}</option>)}</select> : <input value={form.compound} onChange={(event) => update('compound', event.target.value)} />}</label><label>背景负载持续时间（秒）<input type="number" min="1" value={form.duration} onChange={(event) => update('duration', event.target.value)} /></label><label>因异常注入时间（秒）<input type="number" min="0" value={form.cause_time} onChange={(event) => update('cause_time', event.target.value)} /></label><label>果异常注入时间（秒）<input type="number" min="0" value={form.effect_time} onChange={(event) => update('effect_time', event.target.value)} /></label><label>每事务休眠时间（秒）<input type="number" min="0" step="0.001" value={form.sleep_time} onChange={(event) => update('sleep_time', event.target.value)} /></label><label>因异常注入数量<input type="number" min="0" value={form.cause_count} onChange={(event) => update('cause_count', event.target.value)} /></label><label>果异常注入数量<input type="number" min="1" value={form.effect_count} onChange={(event) => update('effect_count', event.target.value)} /></label><label>数据集数量<input type="number" min="1" value={form.dataset_count} onChange={(event) => update('dataset_count', event.target.value)} /></label><div className="scenario-form-actions"><button className="btn primary" onClick={createScenario}>保存场景配置</button></div></div>{message && <div className="action-message">{message}</div>}<ResourceTable columns={['场景 ID', '名称', '模式', '环境', '机理数', '版本']} rows={scenarios.map((scenario) => [scenario.scenario_id, scenario.name, scenario.mode || 'single', scenario.env_id || scenario.env, scenario.mechanisms?.length || 0, scenario.version || 1])} empty="暂无场景配置" /></PageCard>
+}
+function SamplesPage({ runs }) {
+  const [samples, setSamples] = useState([])
+  const [selected, setSelected] = useState(null)
+  const [error, setError] = useState('')
+  useEffect(() => { let active = true; Promise.all(runs.map((run) => api(`/runs/${run.run_id}/samples`).then((result) => (result.items || []).map((sample) => ({ ...sample, run_id: run.run_id }))).catch(() => []))).then((groups) => { if (active) setSamples(groups.flat()) }).catch((reason) => { if (active) setError(reason.message) }); return () => { active = false } }, [runs])
+  async function openSample(sample) { setError(''); try { const details = await api(`/samples/${sample.sample_id}`); setSelected({ ...details, run_id: sample.run_id }) } catch (reason) { setError(`样本详情加载失败：${reason.message}`) } }
+  return <PageCard title="样本详情" subtitle="查看 baseline 与 target latency 及机理证据">{error && <div className="notice">{error}</div>}{!runs.length ? <div className="empty">暂无运行记录，请先创建并启动运行。</div> : !samples.length ? <div className="empty">当前运行暂无样本；运行完成后将显示关联样本。</div> : <><div className="table-wrap"><table><thead><tr>{['样本 ID', '运行 ID', '机理', 'latency ratio', '状态'].map((column) => <th key={column}>{column}</th>)}</tr></thead><tbody>{samples.map((sample) => <tr key={`${sample.run_id}-${sample.sample_id}`} className="clickable-row" onClick={() => openSample(sample)}><td className="mono">{sample.sample_id}</td><td className="mono">{sample.run_id}</td><td>{sample.expected_mechanism || sample.mechanism_id || '—'}</td><td>{sample.latency_ratio ? `${Number(sample.latency_ratio).toFixed(2)}×` : '—'}</td><td>{sample.verdict || sample.status || '—'}</td></tr>)}</tbody></table></div>{selected && <section className="sample-detail card"><div className="card-header"><div><div className="card-title">{selected.sample_id || '样本'} 详情</div><div className="card-meta">关联运行：{selected.run_id}</div></div><button className="btn" onClick={() => setSelected(null)}>关闭</button></div><div className="detail-grid"><div><span className="muted">样本状态</span><strong>{selected.sample?.status || selected.label?.verdict || '—'}</strong></div><div><span className="muted">机理</span><strong>{selected.sample?.mechanism_id || selected.label?.expected_mechanism || '—'}</strong></div><div><span className="muted">baseline latency</span><strong>{selected.sample?.baseline_latency_ms ?? selected.label?.baseline_latency_ms ?? selected.baseline_latency_ms ?? '—'} ms</strong></div><div><span className="muted">target latency</span><strong>{selected.sample?.observed_latency_ms ?? selected.label?.observed_latency_ms ?? selected.observed_latency_ms ?? '—'} ms</strong></div></div><pre className="detail-json">{JSON.stringify({ sample: selected.sample || { sample_id: selected.sample_id, scenario_id: selected.scenario_id, env_id: selected.env_id, mechanism_id: selected.mechanism_id, params: selected.params, status: selected.status, phase: selected.phase, target_band: selected.target_band, state_hash: selected.state_hash, verdict: selected.verdict, slow_grade: selected.slow_grade }, label: selected.label, execution: selected.execution, metrics: selected.metrics }, null, 2)}</pre></section>}</>}</PageCard>
+}
+function DatasetsPage({ datasets, onRefresh }) { return <PageCard title="数据集管理" subtitle="汇总运行结果并执行有效性检验"><div className="toolbar"><span className="tag">B + C 多样性</span><button className="btn" onClick={onRefresh}>刷新数据集</button></div><ResourceTable columns={['数据集 ID', '名称', '样本数', '状态', '有效性']} rows={datasets.map((dataset) => [dataset.dataset_id, dataset.name || '未命名数据集', dataset.sample_count || dataset.total_samples || '—', dataset.status || '—', dataset.validity_status || '待检验'])} empty="暂无数据集" /></PageCard> }
+function ReportsPage({ reports }) { return <PageCard title="分析报告" subtitle="汇总慢化机理多样性、性能响应多样性和有效性验证"><ResourceTable columns={['报告 ID', '数据集', '分析类型', '状态', '生成时间']} rows={reports.map((report) => [report.report_id, report.dataset_id, (report.analysis_types || []).join('、') || 'B + C + validity', report.status || '—', report.created_at || '—'])} empty="暂无分析报告" /></PageCard> }
+function PageCard({ title, subtitle, children }) { return <section className="card page-card"><div className="card-header"><div><div className="card-title">{title}</div><div className="card-meta">{subtitle}</div></div></div>{children}</section> }
+function ResourceTable({ columns, rows, empty }) { if (!rows.length) return <div className="empty">{empty}</div>; return <div className="table-wrap"><table><thead><tr>{columns.map((column) => <th key={column}>{column}</th>)}</tr></thead><tbody>{rows.map((row, rowIndex) => <tr key={rowIndex}>{row.map((cell, cellIndex) => <td key={cellIndex} className={cellIndex === 0 ? 'mono' : ''}>{cell ?? '—'}</td>)}</tr>)}</tbody></table></div> }
+
+createRoot(document.getElementById('root')).render(<App />)

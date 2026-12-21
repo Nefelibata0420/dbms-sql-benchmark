@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 # DBMS-SQL
 
 面向数据库管理系统的多样性慢 SQL 生成框架。
@@ -105,3 +106,6 @@ docker compose -f deploy/docker-compose.yml up -d --build web api postgres prome
 ```
 
 浏览器入口为 `http://localhost:8081`。
+=======
+# dbms-sql-benchmark
+>>>>>>> 8d5d8d61908c351cbb8a52828d93e79f2cfa001b

@@ -197,7 +197,9 @@ def _real_sources(env: EnvSpec) -> list[Any]:
     """创建真实运行的 M4 主通道和副通道。"""
 
     prometheus_url = os.getenv("DBSLOWGEN_PROMETHEUS_URL", "http://prometheus:9090")
-    return [PrometheusSource(prometheus_url), PostgresStatSource(env), PsutilSource()]
+    # 直接读取当前 API 容器和 PostgreSQL，避免独立 metrics_exporter 容器的
+    # 空闲资源数据覆盖真实 Actor 的采样结果。Prometheus 作为跨容器回退通道。
+    return [PostgresStatSource(env), PsutilSource(), PrometheusSource(prometheus_url)]
 
 
 def _run_real_sample(

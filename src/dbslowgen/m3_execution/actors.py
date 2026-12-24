@@ -274,6 +274,7 @@ class PostgresActorRunner:
                     cursor.execute(statement)
                     if cursor.description:
                         cursor.fetchall()
+            # 只有完成全部 Actor SQL 后才允许目标事务开始。
             handle.ready.set()
             deadline = monotonic() + max(0, actor.hold_ms) / 1000.0
             while not handle.stop_event.is_set() and monotonic() < deadline:

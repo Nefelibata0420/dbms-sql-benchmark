@@ -60,14 +60,14 @@ class Executor:
             actors_started = True
         if phase_callback:
             phase_callback("inject")
-        if actors_started and inject_duration_s > 0:
-            sleep(inject_duration_s)
 
         try:
             self._run_units(log, SqlRole.TARGET, target_units, n_target, "target")
             log.windows.append({"phase": "target", "status": "completed"})
             if phase_callback:
                 phase_callback("target")
+            if actors_started and inject_duration_s > 0:
+                sleep(inject_duration_s)
         finally:
             if actors_started and actor_controller is not None and actors:
                 reports = actor_controller.stop_all(actors)

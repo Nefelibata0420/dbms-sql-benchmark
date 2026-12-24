@@ -197,7 +197,10 @@ class LockContentionHandler(_SqlHandler):
         return [Actor(
             actor_id="lock-holder",
             kind=ActorKind.SQL_SESSION,
-            statements=[f'BEGIN; SELECT id FROM "{table}" WHERE id = 1 FOR UPDATE;'],
+            statements=[
+                "BEGIN",
+                f'SELECT id FROM "{table}" WHERE id = 1 FOR UPDATE',
+            ],
             hold_ms=_int(params, "hold_ms", 1000),
             release_sql="ROLLBACK",
         )]

@@ -21,6 +21,8 @@ services:
       DBSLOWGEN_PG_DB: dbslowgen
       DBSLOWGEN_PG_USER: postgres
       DBSLOWGEN_PG_PASSWORD: postgres
+    volumes:
+      - ./registry:/app/registry
     networks: [benchmark, observability, frontend]
     depends_on:
       postgres:

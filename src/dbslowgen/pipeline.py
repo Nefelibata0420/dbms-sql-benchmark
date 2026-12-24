@@ -87,7 +87,10 @@ def _run_sample(sample: Sample, env: EnvSpec, store: Store, preparer: Environmen
     controller = BackgroundController()
     sample.phase = "warmup"
     collector = Collector(sample.sample_id)
-    baseline_metrics = collector.snapshot("baseline")
+    metric_points: list[Any] = []
+    def collect(phase: str) -> None:
+        metric_points.extend(collector.snapshot(phase))
+
     sample.phase = "injecting"
     executor = Executor(execute_sql=OfflineLatencyModel())
     log = executor.run(
@@ -99,10 +102,9 @@ def _run_sample(sample: Sample, env: EnvSpec, store: Store, preparer: Environmen
         warmup_units=warmup_units,
         actor_controller=controller,
         actors=actors,
+        phase_callback=collect,
     )
     sample.phase = "recovering"
-    inject_metrics = collector.snapshot("inject")
-    recover_metrics = collector.snapshot("recover")
 
     for report in log.actor_reports:
         log.notes.extend(report.get("notes", []))
@@ -119,7 +121,7 @@ def _run_sample(sample: Sample, env: EnvSpec, store: Store, preparer: Environmen
 
     store.save_sample(sample)
     store.save_execution_log(log)
-    store.save_metrics(baseline_metrics + inject_metrics + recover_metrics)
+    store.save_metrics(metric_points)
     store.save_label(label)
     preparer.cleanup(sample, prepared)
     return asdict(label)
@@ -165,6 +167,7 @@ def _run_real_sample(
     preparer: EnvironmentPreparer,
     executor: PostgresExecutor,
     required_signals: list[str] | None = None,
+    inject_duration_s: float = 0.0,
 ) -> dict[str, Any]:
     """在 PostgreSQL 中执行一个完整样本并保存 M0-M7 所需事实。"""
 
@@ -203,6 +206,7 @@ def _run_real_sample(
             actor_controller=controller,
             actors=actors,
             phase_callback=collect,
+            inject_duration_s=inject_duration_s,
         )
         label = judge(log, sample.mechanism_id, metric_points, required_signals)
         sample.phase = "judging"
@@ -230,7 +234,7 @@ def _run_real_sample(
 def run_benchmark(scenario_name: str = "smoke", store_path: Path | None = None) -> OfflineRunSummary:
     """运行连接 PostgreSQL 的真实 benchmark 主流程。"""
 
-    scenario = load_scenario(scenario_name)
+    scenario = scenario_name if isinstance(scenario_name, dict) else load_scenario(scenario_name)
     env = load_env(str(scenario.get("env", "docker_pg")))
     mechanisms = load_mechanisms()
     samples = Orchestrator(scenario, env, mechanisms).plan()
@@ -253,7 +257,7 @@ def run_benchmark(scenario_name: str = "smoke", store_path: Path | None = None) 
                 for signal in spec.expect_signals
             ]
             required_signals = [signal for signal in required_signals if signal]
-            labels.append(_run_real_sample(sample, env, store, preparer, executor, required_signals))
+            labels.append(_run_real_sample(sample, env, store, preparer, executor, required_signals, float(scenario.get("background_duration_s", 0))))
     finally:
         executor.close()
 

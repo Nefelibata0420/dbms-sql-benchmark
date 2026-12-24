@@ -1,4 +1,5 @@
 from dataclasses import asdict, dataclass, field
+from time import sleep
 from time import perf_counter
 from typing import Any, Callable
 
@@ -38,6 +39,7 @@ class Executor:
         actor_controller: Any | None = None,
         actors: list[Any] | None = None,
         phase_callback: Callable[[str], None] | None = None,
+        inject_duration_s: float = 0.0,
     ) -> ExecutionLog:
         log = ExecutionLog(sample_id)
         if warmup_units:
@@ -55,10 +57,11 @@ class Executor:
         if actor_controller is not None and actors:
             reports = actor_controller.start_all(actors)
             log.actor_reports.extend(asdict(report) if hasattr(report, "__dataclass_fields__") else report.__dict__ for report in reports)
-            log.windows.append({"phase": "inject", "status": "started"})
             actors_started = True
-            if phase_callback:
-                phase_callback("inject")
+        if phase_callback:
+            phase_callback("inject")
+        if actors_started and inject_duration_s > 0:
+            sleep(inject_duration_s)
 
         try:
             self._run_units(log, SqlRole.TARGET, target_units, n_target, "target")
@@ -69,9 +72,10 @@ class Executor:
             if actors_started and actor_controller is not None and actors:
                 reports = actor_controller.stop_all(actors)
                 log.actor_reports.extend(asdict(report) if hasattr(report, "__dataclass_fields__") else report.__dict__ for report in reports)
+            if phase_callback:
+                phase_callback("recover")
+            if actors_started:
                 log.windows.append({"phase": "recover", "status": "started"})
-                if phase_callback:
-                    phase_callback("recover")
         return log
 
     def _run_units(self, log: ExecutionLog, role: SqlRole, units: list[SqlUnit], rounds: int, phase: str) -> None:

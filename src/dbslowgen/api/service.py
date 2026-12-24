@@ -5,6 +5,8 @@
 """
 
 import os
+import json
+import time
 from dataclasses import asdict
 from datetime import datetime, timezone
 from pathlib import Path
@@ -44,6 +46,28 @@ class ApiService:
         self.datasets: dict[str, dict[str, Any]] = {}
         self.analysis_jobs: dict[str, dict[str, Any]] = {}
         self.reports: dict[str, dict[str, Any]] = {}
+        self._restore_runtime_state()
+
+    def _persist_runtime_state(self) -> None:
+        self.layout.ensure_runtime_dirs()
+        state_path = self.layout.registry / "api-state.json"
+        state_path.write_text(
+            json.dumps({"scenarios": self.scenarios, "runs": self.runs}, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+
+    def _restore_runtime_state(self) -> None:
+        state_path = self.layout.registry / "api-state.json"
+        if not state_path.exists():
+            return
+        try:
+            state = json.loads(state_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return
+        self.scenarios.update({str(key): value for key, value in dict(state.get("scenarios", {})).items()})
+        self.runs.update({str(key): value for key, value in dict(state.get("runs", {})).items()})
+        for run_id in self.runs:
+            self.events.setdefault(run_id, [])
 
     def health(self) -> dict[str, Any]:
         postgresql = "unavailable"
@@ -129,6 +153,7 @@ class ApiService:
         scenario["scenario_id"] = scenario_id
         scenario["version"] = int(scenario.get("version", 1))
         self.scenarios[scenario_id] = scenario
+        self._persist_runtime_state()
         return scenario
 
     def update_scenario(self, scenario_id: str, payload: dict[str, Any], version: int | None = None) -> dict[str, Any]:
@@ -142,6 +167,7 @@ class ApiService:
         updated["scenario_id"] = scenario_id
         updated["version"] = current_version + 1
         self.scenarios[scenario_id] = updated
+        self._persist_runtime_state()
         return updated
 
     def get_scenario(self, scenario_id: str) -> dict[str, Any] | None:
@@ -194,6 +220,7 @@ class ApiService:
         }
         self.runs[run_id] = run
         self.events[run_id] = []
+        self._persist_runtime_state()
         self._event(run_id, "run.status", run_id, {"status": "draft"})
         return run
 
@@ -206,23 +233,33 @@ class ApiService:
             raise KeyError("运行不存在")
         if run["status"] not in {"draft", "queued", "failed"}:
             raise ValueError("当前运行状态不允许启动")
+        started_at = time.time()
+        run["started_at"] = started_at
+        run["monitoring_from"] = started_at - 30
+        run["monitoring_to"] = None
         if run["execution_mode"] == "benchmark":
             run["status"] = "running"
             self._event(run_id, "run.status", run_id, {"status": "running"})
+            scenario = self.scenarios.get(run["scenario_id"]) or load_scenario(run["scenario_id"] )
             try:
-                summary = run_benchmark(run["scenario_id"], self.layout.registry / (run_id + ".sqlite3"))
+                summary = run_benchmark(scenario, self.layout.registry / (run_id + ".sqlite3"))
             except Exception as exc:
                 run["status"] = "failed"
                 run["error"] = {"code": "BENCHMARK_EXECUTION_FAILED", "message": str(exc)}
+                self._persist_runtime_state()
                 self._event(run_id, "run.error", run_id, run["error"])
                 return run
             run["status"] = "completed"
+            completed_at = time.time()
+            run["completed_at"] = completed_at
+            run["monitoring_to"] = completed_at + 30
             run["progress"] = {"total": summary.sample_count, "completed": summary.sample_count, "failed": summary.invalid_count, "percent": 100.0}
             run["summary"] = summary.as_dict()
             if summary.labels:
                 run["current_sample_id"] = summary.labels[-1]["sample_id"]
             self._event(run_id, "run.progress", run_id, run["progress"])
             self._event(run_id, "run.completed", run_id, {"status": "completed"})
+            self._persist_runtime_state()
             return run
 
         run["status"] = "running"
@@ -230,12 +267,16 @@ class ApiService:
         scenario = self.scenarios.get(run["scenario_id"]) or load_scenario(run["scenario_id"])
         summary = run_offline(scenario, self.layout.registry / (run_id + ".sqlite3"))
         run["status"] = "completed"
+        completed_at = time.time()
+        run["completed_at"] = completed_at
+        run["monitoring_to"] = completed_at + 30
         run["progress"] = {"total": summary.sample_count, "completed": summary.sample_count, "failed": summary.invalid_count, "percent": 100.0}
         run["summary"] = summary.as_dict()
         if summary.labels:
             run["current_sample_id"] = summary.labels[-1]["sample_id"]
         self._event(run_id, "run.progress", run_id, run["progress"])
         self._event(run_id, "run.completed", run_id, {"status": "completed"})
+        self._persist_runtime_state()
         return run
 
     def pause_run(self, run_id: str) -> dict[str, Any]:
@@ -244,6 +285,7 @@ class ApiService:
             raise ValueError("当前运行只能在样本边界暂停")
         run["status"] = "paused"
         self._event(run_id, "run.status", run_id, {"status": "paused"})
+        self._persist_runtime_state()
         return run
 
     def resume_run(self, run_id: str) -> dict[str, Any]:
@@ -252,6 +294,7 @@ class ApiService:
             raise ValueError("当前运行不处于 paused 状态")
         run["status"] = "queued"
         self._event(run_id, "run.status", run_id, {"status": "queued"})
+        self._persist_runtime_state()
         return run
 
     def cancel_run(self, run_id: str) -> dict[str, Any]:
@@ -260,6 +303,7 @@ class ApiService:
             raise ValueError("当前运行已结束，不能取消")
         run["status"] = "canceled"
         self._event(run_id, "run.status", run_id, {"status": "canceled"})
+        self._persist_runtime_state()
         return run
 
     def retry_run(self, run_id: str) -> dict[str, Any]:
@@ -269,6 +313,7 @@ class ApiService:
         run["status"] = "queued"
         run["error"] = None
         self._event(run_id, "run.status", run_id, {"status": "queued"})
+        self._persist_runtime_state()
         return run
 
     def run_samples(self, run_id: str) -> list[dict[str, Any]]:
@@ -289,18 +334,29 @@ class ApiService:
         return None
 
     def sample_details(self, sample_id: str) -> dict[str, Any] | None:
-        for run in self.runs.values():
-            path = self.layout.registry / (run["run_id"] + ".sqlite3")
+        candidates = [(run, self.layout.registry / (run["run_id"] + ".sqlite3")) for run in self.runs.values()]
+        known_paths = {path for _, path in candidates}
+        candidates.extend((None, path) for path in self.layout.registry.glob("*.sqlite3") if path not in known_paths)
+        for run, path in candidates:
             if not path.exists():
                 continue
             with Store(path) as store:
                 sample = store.get_sample(sample_id)
                 if sample:
+                    metrics = store.metrics(sample_id)
+                    run_data = None if run is None else {
+                        "run_id": run["run_id"],
+                        "started_at": run.get("started_at"),
+                        "completed_at": run.get("completed_at"),
+                        "monitoring_from": run.get("monitoring_from"),
+                        "monitoring_to": run.get("monitoring_to"),
+                    }
                     return {
                         "sample": sample,
                         "label": store.get_label(sample_id),
                         "execution": store.get_execution_log(sample_id),
-                        "metrics": store.metrics(sample_id),
+                        "metrics": metrics,
+                        "run": run_data,
                     }
         return None
 

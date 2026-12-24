@@ -5,6 +5,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
 from dbslowgen.api.service import ApiService
+from dbslowgen.common.errors import ValidationError
 
 
 def _send_json(handler: BaseHTTPRequestHandler, status: int, payload: dict) -> None:
@@ -70,6 +71,8 @@ class ApiHandler(BaseHTTPRequestHandler):
             _send_json(self, status, _envelope(request_id, data))
         except KeyError as exc:
             _send_json(self, 404, {"request_id": request_id, "error": {"code": "NOT_FOUND", "message": str(exc)}})
+        except ValidationError as exc:
+            _send_json(self, 422, {"request_id": request_id, "error": {"code": "VALIDATION_ERROR", "message": str(exc)}})
         except ValueError as exc:
             _send_json(self, 409, {"request_id": request_id, "error": {"code": "STATE_CONFLICT", "message": str(exc)}})
         except Exception as exc:
@@ -133,6 +136,8 @@ class ApiHandler(BaseHTTPRequestHandler):
             if method == "GET" and len(parts) == 4 and parts[3] == "events":
                 return 200, {"_sse": True, "events": self.service.events_for(run_id)}
             if method == "GET" and len(parts) == 4 and parts[3] == "artifacts":
+                if self.service.get_run(run_id) is None:
+                    raise KeyError("运行不存在")
                 return 200, {"items": []}
             if method != "GET":
                 raise KeyError("接口不存在")

@@ -17,3 +17,25 @@ pgslowgen_table_stats:
     - idx_scan: {usage: "COUNTER", description: "索引扫描次数"}
     - dead_tuples: {usage: "GAUGE", description: "死元组数量"}
     - live_tuples: {usage: "GAUGE", description: "活元组数量"}
+pgslowgen_database_stats:
+  query: |
+    SELECT
+      current_database() AS datname,
+      pg_database_size(current_database()) AS table_size_bytes,
+      COALESCE(SUM(pg_relation_size(indexrelid)), 0) AS index_size_bytes
+    FROM pg_stat_user_indexes;
+  metrics:
+    - datname: {usage: "LABEL", description: "数据库名称"}
+    - table_size_bytes: {usage: "GAUGE", description: "数据库表占用空间"}
+    - index_size_bytes: {usage: "GAUGE", description: "数据库索引占用空间"}
+pgslowgen_lock_stats:
+  query: |
+    SELECT
+      current_database() AS datname,
+      COUNT(*) FILTER (WHERE NOT granted) AS lock_waits,
+      COUNT(*) FILTER (WHERE locktype = 'relation' AND NOT granted) AS wait_event_locks
+    FROM pg_locks;
+  metrics:
+    - datname: {usage: "LABEL", description: "数据库名称"}
+    - lock_waits: {usage: "GAUGE", description: "未授予锁数量"}
+    - wait_event_locks: {usage: "GAUGE", description: "关系锁等待数量"}

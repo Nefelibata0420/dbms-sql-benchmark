@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client'
 import '../styles.css'
 
 const API_BASE = '/api/v1'
+const GRAFANA_DASHBOARD_URL = import.meta.env.VITE_GRAFANA_DASHBOARD_URL || '/grafana/d/dbslowgen-monitoring/dbms-sql-experiment-monitoring?orgId=1&kiosk=tv&from=now-15m&to=now&refresh=5s'
 
 const navItems = [
   { id: 'overview', label: '总览仪表盘', icon: '⌂', group: '工作台' },
@@ -88,36 +89,25 @@ function Sidebar({ active, onNavigate, health }) {
 function Overview({ health, metrics, runs, mechanisms, onNavigate }) {
   const items = metrics?.items || []
   const available = items.filter((item) => item.availability === 'available').length
-  const value = (name, fallback = 0) => Number(items.find((item) => item.metric === name)?.value ?? fallback)
   const ratios = runs.flatMap((run) => (run.summary?.labels || [])).map((sample) => Number(sample.latency_ratio || 0)).filter(Boolean)
   const average = ratios.length ? ratios.reduce((sum, item) => sum + item, 0) / ratios.length : 0
-  const panels = [
-    ['CPU Usage', 'os.cpu.percent', '%', 'yellow'], ['Memory', 'os.memory.percent', '%', 'blue'],
-    ['Network', 'os.network.rx_bytes', 'bytes/s', 'yellow'], ['System Load', 'os.cpu.load1', '', 'green'],
-    ['Disk I/O', 'os.disk.read_bytes', 'bytes', 'purple'], ['Disk Space Health', 'pg.table_size_bytes', 'bytes', 'yellow'],
-    ['Disk', 'os.disk.write_bytes', 'bytes', 'yellow'], ['I/O', 'os.io.wait_percent', '%', 'green'],
-    ['Query Latency', 'pg.active_sessions', 'sessions', 'yellow'],
-  ]
   return <div className="dashboard">
     <div className="dashboard-toolbar"><div><span className="eyebrow">LIVE MONITORING</span><h2>PostgreSQL Resource Overview</h2></div><div className="toolbar-group"><span className="tag good"><span className="status-dot" />{health?.status || 'connecting'}</span><span className="mono muted">last 15 minutes</span></div></div>
     <div className="dashboard-summary"><span><b>{health?.status === 'healthy' ? 'HEALTHY' : health?.status || 'CONNECTING'}</b> API / PostgreSQL / Prometheus</span><span>{runs.filter((run) => ['draft','queued','running'].includes(run.status)).length} active benchmark runs</span><span>{available}/{items.length || 0} metrics available</span><span>latency ratio {average ? `${average.toFixed(2)}×` : '—'}</span></div>
     {runs.length > 0 && <div className="action-message">最近运行：{runs[runs.length - 1].run_id} · {runs[runs.length - 1].status} · 进度 {runs[runs.length - 1].progress?.percent ?? 0}% <button className="btn" onClick={() => onNavigate('samples')}>查看样本详情</button></div>}
-    <div className="monitor-grid">{panels.map(([title, metric, unit, tone]) => <MonitorPanel key={metric} title={title} metric={metric} unit={unit} value={value(metric)} tone={tone} unavailable={!items.find((item) => item.metric === metric) || items.find((item) => item.metric === metric)?.availability !== 'available'} />)}</div>
-    <div className="grid two section-gap"><section className="card"><div className="card-header"><div><div className="card-title">Latency ratio observation</div><div className="card-meta">M3 baseline 与 target 的中位延迟比值</div></div><span className="tag blue">M3 → M5</span></div><LatencyChart values={ratios} /></section><section className="card"><div className="card-header"><div><div className="card-title">Registered mechanisms</div><div className="card-meta">可插拔慢化机理</div></div><span className="tag">{mechanisms.length} plugins</span></div><MechanismList mechanisms={mechanisms} /></section></div>
+    <GrafanaDashboard />
+    <div className="grid two section-gap"><section className="card"><div className="card-header"><div><div className="card-title">Latency ratio observation</div><div className="card-meta">M3 baseline 与 target 的中位延迟比值</div></div><span className="tag blue">M3 → M5</span></div><LatencyObservation values={ratios} /></section><section className="card"><div className="card-header"><div><div className="card-title">Registered mechanisms</div><div className="card-meta">可插拔慢化机理</div></div><span className="tag">{mechanisms.length} plugins</span></div><MechanismList mechanisms={mechanisms} /></section></div>
   </div>
 }
 
-function MonitorPanel({ title, metric, unit, value, tone, unavailable }) {
-  const points = unavailable ? [] : Array.from({ length: 18 }, (_, index) => Math.max(8, (value || 1) * (0.7 + Math.sin(index * 0.8) * 0.18 + index / 80)))
-  const max = Math.max(...points, 1)
-  const line = points.map((point, index) => `${(index / Math.max(points.length - 1, 1)) * 100},${96 - (point / max) * 78}`).join(' ')
-  const area = `0,96 ${line} 100,96`
-  return <section className={`monitor-panel tone-${tone}`}><div className="monitor-head"><span>{title}</span><span className="mono muted">{metric}</span></div><div className="monitor-value">{unavailable ? 'N/A' : `${value.toFixed(value < 10 ? 2 : 0)} ${unit}`}</div><div className="line-chart" aria-label={`${title} trend`}><svg viewBox="0 0 100 100" preserveAspectRatio="none"><path className="line-area" d={`M ${area}`} /><polyline className="line-path" points={line} /></svg></div><div className="monitor-foot"><span>{unavailable ? 'unavailable' : 'Prometheus'}</span><span>{unavailable ? '—' : 'now'}</span></div></section>
+
+function GrafanaDashboard() {
+  return <section className="card grafana-card"><div className="card-header"><div><div className="card-title">Grafana 资源监控</div><div className="card-meta">实时图表由 Grafana 查询 Prometheus，自动刷新间隔 5 秒</div></div><a className="tag blue grafana-link" href={GRAFANA_DASHBOARD_URL} target="_blank" rel="noreferrer">在 Grafana 中打开 ↗</a></div><div className="grafana-frame-wrap"><iframe className="grafana-frame" title="Grafana PostgreSQL resource monitoring" src={GRAFANA_DASHBOARD_URL} loading="lazy" /></div></section>
 }
 
 function MetricCard({ label, value, detail, accent }) { return <div className="card"><div className="metric-label">{label}</div><div className={`metric-value ${accent}`}>{value}</div><div className="metric-label">{detail}</div></div> }
 function HealthRow({ name, value }) { const good = ['healthy', 'connected', 'available'].includes(String(value).toLowerCase()); return <div className="health-row"><span className="health-name">{name}</span><span className={good ? 'good' : 'warn'}>{value}</span></div> }
-function LatencyChart({ values }) { const data = values.length ? values.slice(-12) : [0.92, 1.12, 1.46, 1.31, 1.78, 1.55, 2.02, 1.66]; const max = Math.max(...data, 1); const line = data.map((value, index) => `${(index / Math.max(data.length - 1, 1)) * 100},${96 - (value / max) * 78}`).join(' '); const area = `0,96 ${line} 100,96`; return <><div className="chart line-chart large"><svg viewBox="0 0 100 100" preserveAspectRatio="none"><path className="line-area" d={`M ${area}`} /><polyline className="line-path" points={line} /></svg></div><div className="bar-labels"><span>baseline</span><span>target samples</span><span>latency ratio</span></div></> }
+function LatencyObservation({ values }) { const latest = values.length ? values[values.length - 1] : null; return <div className="latency-observation"><strong>{latest ? `${Number(latest).toFixed(2)}×` : '—'}</strong><span className="muted">{values.length ? `${values.length} 个样本来自 API 运行结果` : '运行完成后显示样本延迟比值'}</span></div> }
 function MetricsTable({ items }) { if (!items.length) return <div className="empty">暂无监控快照</div>; return <div className="table-wrap"><table><thead><tr><th>指标</th><th>值</th><th>来源</th><th>状态</th></tr></thead><tbody>{items.map((item) => <tr key={item.metric}><td className="mono">{item.metric}</td><td className="mono">{item.value ?? '—'}</td><td>{item.source || 'Prometheus'}</td><td><span className={item.availability === 'available' ? 'good' : 'warn'}>{item.availability || 'unknown'}</span></td></tr>)}</tbody></table></div> }
 function MechanismList({ mechanisms }) { if (!mechanisms.length) return <div className="empty">暂无机理注册信息</div>; return <div className="health-list">{mechanisms.slice(0, 8).map((mechanism) => <div className="health-row" key={mechanism.mechanism_id}><span><strong>{mechanism.title || mechanism.mechanism_id}</strong><br /><span className="muted">{mechanism.family || mechanism.layer || 'plugin'}</span></span><span className="tag blue">可插拔</span></div>)}</div> }
 

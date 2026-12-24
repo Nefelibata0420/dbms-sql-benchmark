@@ -56,6 +56,8 @@ services:
     networks: [benchmark]
   prometheus:
     image: prom/prometheus:v2.53.0
+    ports:
+      - "9090:9090"
     volumes:
       - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
     networks: [observability]
@@ -83,6 +85,11 @@ services:
     environment:
       GF_SECURITY_ADMIN_USER: admin
       GF_SECURITY_ADMIN_PASSWORD: admin
+      GF_SECURITY_ALLOW_EMBEDDING: "true"
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_SERVER_SERVE_FROM_SUB_PATH: "true"
+      GF_SERVER_ROOT_URL: http://localhost:8081/grafana/
     volumes:
       - ./grafana/provisioning:/etc/grafana/provisioning:ro
     networks: [observability]

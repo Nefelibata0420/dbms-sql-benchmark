@@ -1,0 +1,101 @@
+services:
+  web:
+    image: localhost/dbslowgen-web:local
+    ports:
+      - "8081:80"
+    depends_on:
+      - api
+    networks: [frontend]
+  api:
+    image: localhost/dbslowgen-api:local
+    command: ["api"]
+    ports:
+      - "8080:8080"
+    environment:
+      DBSLOWGEN_PG_HOST: postgres
+      DBSLOWGEN_PG_PORT: 5432
+      DBSLOWGEN_PG_DB: dbslowgen
+      DBSLOWGEN_PG_USER: postgres
+      DBSLOWGEN_PG_PASSWORD: postgres
+    networks: [benchmark, observability, frontend]
+    depends_on:
+      postgres:
+        condition: service_healthy
+  sender:
+    image: localhost/dbslowgen-api:local
+    command: ["run", "--scenario", "smoke", "--dry-run"]
+    environment:
+      DBSLOWGEN_PG_HOST: postgres
+      DBSLOWGEN_PG_PORT: 5432
+      DBSLOWGEN_PG_DB: dbslowgen
+      DBSLOWGEN_PG_USER: postgres
+      DBSLOWGEN_PG_PASSWORD: postgres
+    networks: [benchmark, observability]
+    depends_on:
+      postgres:
+        condition: service_healthy
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: dbslowgen
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d dbslowgen"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    networks: [benchmark]
+  prometheus:
+    image: prom/prometheus:v2.53.0
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./deploy/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    networks: [observability]
+  postgres_exporter:
+    image: prometheuscommunity/postgres-exporter:v0.15.0
+    environment:
+      DATA_SOURCE_NAME: postgresql://postgres:postgres@postgres:5432/dbslowgen?sslmode=disable
+      PG_EXPORTER_EXTEND_QUERY_PATH: /etc/postgres_exporter/queries.yaml
+    volumes:
+      - ./deploy/postgres_exporter/queries.yaml:/etc/postgres_exporter/queries.yaml:ro
+    networks: [benchmark, observability]
+    depends_on:
+      postgres:
+        condition: service_healthy
+  metrics_exporter:
+    image: localhost/dbslowgen-api:local
+    command: ["metrics-exporter"]
+    networks: [observability]
+    depends_on:
+      - prometheus
+  grafana:
+    image: grafana/grafana:11.1.0
+    ports:
+      - "3000:3000"
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: admin
+      GF_SECURITY_ALLOW_EMBEDDING: "true"
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_SERVER_SERVE_FROM_SUB_PATH: "true"
+      GF_SERVER_ROOT_URL: http://localhost:8081/grafana/
+    volumes:
+      - ./deploy/grafana/provisioning:/etc/grafana/provisioning:ro
+    networks: [observability]
+    depends_on:
+      - prometheus
+networks:
+  frontend:
+  benchmark:
+  observability:
+volumes:
+  pgdata:
+
+
+
+

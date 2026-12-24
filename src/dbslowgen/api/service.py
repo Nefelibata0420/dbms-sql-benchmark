@@ -12,6 +12,7 @@ from typing import Any
 from urllib.request import urlopen
 
 from dbslowgen.common.errors import ConfigError
+from dbslowgen.common.errors import ValidationError
 from dbslowgen.common.ids import stable_id
 from dbslowgen.common.paths import layout
 from dbslowgen.contracts.metrics import CORE_METRICS
@@ -174,7 +175,10 @@ class ApiService:
         }
 
     def create_run(self, payload: dict[str, Any]) -> dict[str, Any]:
-        scenario_id = str(payload["scenario_id"])
+        scenario_id_value = payload.get("scenario_id")
+        if not scenario_id_value:
+            raise ValidationError("scenario_id 不能为空")
+        scenario_id = str(scenario_id_value)
         if self.get_scenario(scenario_id) is None:
             raise KeyError("场景不存在")
         run_id = stable_id("run", [scenario_id, len(self.runs), payload])
@@ -269,7 +273,9 @@ class ApiService:
 
     def run_samples(self, run_id: str) -> list[dict[str, Any]]:
         run = self.runs.get(run_id)
-        if not run or not run.get("summary"):
+        if run is None:
+            raise KeyError("运行不存在")
+        if not run.get("summary"):
             return []
         return run["summary"].get("labels", [])
 
@@ -363,6 +369,8 @@ class ApiService:
         return asdict(label)
 
     def events_for(self, run_id: str) -> list[dict[str, Any]]:
+        if run_id not in self.runs:
+            raise KeyError("运行不存在")
         return list(self.events.get(run_id, []))
 
     def list_datasets(self) -> list[dict[str, Any]]:
@@ -371,7 +379,7 @@ class ApiService:
     def create_dataset(self, payload: dict[str, Any]) -> dict[str, Any]:
         source_run_ids = [str(item) for item in payload.get("source_run_ids", [])]
         if not source_run_ids:
-            raise ValueError("source_run_ids 不能为空")
+            raise ValidationError("source_run_ids 不能为空")
         records: list[dict[str, Any]] = []
         for run_id in source_run_ids:
             run = self.runs.get(run_id)

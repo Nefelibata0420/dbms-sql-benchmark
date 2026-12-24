@@ -1,8 +1,19 @@
 {
-  "title": "DBMS-SQL 实验监控",
+  "title": "DBMS-SQL Experiment Monitoring",
+  "uid": "dbslowgen-monitoring",
   "schemaVersion": 39,
   "version": 1,
-  "panels": [],
-  "annotations": {"list": []},
-  "templating": {"list": []}
+  "refresh": "5s",
+  "time": { "from": "now-15m", "to": "now" },
+  "templating": { "list": [] },
+  "annotations": { "list": [] },
+  "panels": [
+    { "id": 1, "type": "timeseries", "title": "CPU Usage", "gridPos": { "h": 8, "w": 8, "x": 0, "y": 0 }, "datasource": { "type": "prometheus", "uid": "prometheus" }, "fieldConfig": { "defaults": { "unit": "percent", "min": 0, "max": 100, "color": { "mode": "fixed", "fixedColor": "yellow" } }, "overrides": [] }, "targets": [ { "expr": "dbslowgen_os_cpu_percent", "legendFormat": "CPU" } ] },
+    { "id": 2, "type": "timeseries", "title": "System Load", "gridPos": { "h": 8, "w": 8, "x": 8, "y": 0 }, "datasource": { "type": "prometheus", "uid": "prometheus" }, "fieldConfig": { "defaults": { "unit": "short", "color": { "mode": "fixed", "fixedColor": "green" } }, "overrides": [] }, "targets": [ { "expr": "dbslowgen_os_cpu_load1", "legendFormat": "load1" } ] },
+    { "id": 3, "type": "timeseries", "title": "I/O Wait", "gridPos": { "h": 8, "w": 8, "x": 16, "y": 0 }, "datasource": { "type": "prometheus", "uid": "prometheus" }, "fieldConfig": { "defaults": { "unit": "percent", "min": 0, "max": 100, "color": { "mode": "fixed", "fixedColor": "orange" } }, "overrides": [] }, "targets": [ { "expr": "dbslowgen_os_io_wait_percent", "legendFormat": "iowait" } ] },
+    { "id": 4, "type": "timeseries", "title": "Disk Read Rate", "gridPos": { "h": 8, "w": 12, "x": 0, "y": 8 }, "datasource": { "type": "prometheus", "uid": "prometheus" }, "fieldConfig": { "defaults": { "unit": "Bps", "color": { "mode": "fixed", "fixedColor": "blue" } }, "overrides": [] }, "targets": [ { "expr": "rate(dbslowgen_os_disk_read_bytes[1m])", "legendFormat": "read" } ] },
+    { "id": 5, "type": "timeseries", "title": "Disk Write Rate", "gridPos": { "h": 8, "w": 12, "x": 12, "y": 8 }, "datasource": { "type": "prometheus", "uid": "prometheus" }, "fieldConfig": { "defaults": { "unit": "Bps", "color": { "mode": "fixed", "fixedColor": "purple" } }, "overrides": [] }, "targets": [ { "expr": "rate(dbslowgen_os_disk_write_bytes[1m])", "legendFormat": "write" } ] },
+    { "id": 6, "type": "timeseries", "title": "Active PostgreSQL Sessions", "gridPos": { "h": 8, "w": 12, "x": 0, "y": 16 }, "datasource": { "type": "prometheus", "uid": "prometheus" }, "fieldConfig": { "defaults": { "unit": "short", "color": { "mode": "fixed", "fixedColor": "red" } }, "overrides": [] }, "targets": [ { "expr": "sum(pgslowgen_active_sessions)", "legendFormat": "sessions" } ] },
+    { "id": 7, "type": "timeseries", "title": "Table Scans", "gridPos": { "h": 8, "w": 12, "x": 12, "y": 16 }, "datasource": { "type": "prometheus", "uid": "prometheus" }, "fieldConfig": { "defaults": { "unit": "short", "color": { "mode": "fixed", "fixedColor": "yellow" } }, "overrides": [] }, "targets": [ { "expr": "sum(pgslowgen_table_stats_seq_scan)", "legendFormat": "seq_scan" }, { "expr": "sum(pgslowgen_table_stats_idx_scan)", "legendFormat": "idx_scan" } ] }
+  ]
 }

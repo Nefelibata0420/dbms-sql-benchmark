@@ -14,6 +14,7 @@
 .scenario-form input,.scenario-form select,.select-control { width:100%; padding:8px 9px; border:1px solid var(--border); border-radius:3px; color:var(--text); background:var(--panel-raised); outline:none; }
 .scenario-form input:focus,.scenario-form select:focus,.select-control:focus { border-color:var(--cyan); }
 .scenario-form-actions { display:flex; align-items:end; }
+.scenario-section { margin-top:14px; } .scenario-section-title { display:flex; gap:8px; align-items:center; margin-bottom:8px; font-size:12px; font-weight:700; } .table-actions { display:flex; gap:6px; align-items:center; }
 .clickable-row { cursor:pointer; }
 .clickable-row:hover { background:rgba(54,211,153,.08); }
 .sample-detail { margin-top:16px; }

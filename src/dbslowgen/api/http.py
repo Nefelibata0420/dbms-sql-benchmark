@@ -105,6 +105,8 @@ class ApiHandler(BaseHTTPRequestHandler):
                 return 200, self.service.validate_scenario(scenario_id)
             if method == "POST" and len(parts) == 4 and parts[3] == "preview":
                 return 200, self.service.preview_scenario(scenario_id)
+            if method == "POST" and len(parts) == 4 and parts[3] == "copy":
+                return 201, self.service.copy_scenario(scenario_id, _read_json(self))
             if method == "PUT" and len(parts) == 3:
                 version = (query.get("version") or [None])[0]
                 return 200, self.service.update_scenario(scenario_id, _read_json(self), int(version) if version is not None else None)

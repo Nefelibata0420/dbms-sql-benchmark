@@ -145,16 +145,55 @@ class ApiService:
         return {"items": items, "source": "prometheus", "primary": "Prometheus + postgres_exporter"}
 
     def scenario_list(self) -> list[dict[str, Any]]:
-        return list(self.scenarios.values())
+        builtin: list[dict[str, Any]] = []
+        for path in sorted((self.layout.config / "scenario").glob("*.yaml")):
+            try:
+                scenario = load_scenario(path.stem)
+            except (ConfigError, OSError):
+                continue
+            scenario = dict(scenario)
+            scenario["source"] = "builtin"
+            scenario["editable"] = False
+            scenario["version"] = int(scenario.get("version", 1))
+            builtin.append(scenario)
+        return builtin + [
+            {**scenario, "source": "user", "editable": True}
+            for scenario in self.scenarios.values()
+        ]
 
     def create_scenario(self, payload: dict[str, Any]) -> dict[str, Any]:
         scenario_id = str(payload.get("scenario_id") or stable_id("scenario", payload))
         scenario = dict(payload)
         scenario["scenario_id"] = scenario_id
         scenario["version"] = int(scenario.get("version", 1))
+        scenario["source"] = "user"
+        scenario["editable"] = True
         self.scenarios[scenario_id] = scenario
         self._persist_runtime_state()
         return scenario
+
+    def copy_scenario(self, scenario_id: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
+        source = self.get_scenario(scenario_id)
+        if source is None:
+            raise KeyError("场景不存在")
+        payload = payload or {}
+        new_id = str(payload.get("scenario_id") or f"{scenario_id}-copy")
+        if new_id in self.scenarios or any(item.get("scenario_id") == new_id for item in self.scenario_list()):
+            suffix = 2
+            candidate = f"{new_id}-{suffix}"
+            while candidate in self.scenarios or any(item.get("scenario_id") == candidate for item in self.scenario_list()):
+                suffix += 1
+                candidate = f"{new_id}-{suffix}"
+            new_id = candidate
+        copied = json.loads(json.dumps(source, ensure_ascii=False))
+        copied["scenario_id"] = new_id
+        copied["name"] = payload.get("name") or f"{source.get('name', scenario_id)}（副本）"
+        copied["version"] = 1
+        copied["source"] = "user"
+        copied["editable"] = True
+        self.scenarios[new_id] = copied
+        self._persist_runtime_state()
+        return copied
 
     def update_scenario(self, scenario_id: str, payload: dict[str, Any], version: int | None = None) -> dict[str, Any]:
         scenario = self.scenarios.get(scenario_id)
@@ -172,9 +211,10 @@ class ApiService:
 
     def get_scenario(self, scenario_id: str) -> dict[str, Any] | None:
         if scenario_id in self.scenarios:
-            return self.scenarios[scenario_id]
+            return {**self.scenarios[scenario_id], "source": "user", "editable": True}
         try:
-            return load_scenario(scenario_id)
+            scenario = load_scenario(scenario_id)
+            return {**scenario, "source": "builtin", "editable": False, "version": int(scenario.get("version", 1))}
         except (ConfigError, OSError):
             return None
 

@@ -29,6 +29,7 @@ class Store:
         CREATE TABLE IF NOT EXISTS labels (sample_id TEXT PRIMARY KEY, payload TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS execution_logs (sample_id TEXT PRIMARY KEY, payload TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS metric_points (sample_id TEXT NOT NULL, metric TEXT NOT NULL, phase TEXT NOT NULL, payload TEXT NOT NULL, PRIMARY KEY (sample_id, metric, phase));
+        CREATE TABLE IF NOT EXISTS sample_snapshots (sample_id TEXT PRIMARY KEY, payload TEXT NOT NULL);
         """)
         self.conn.commit()
 
@@ -48,6 +49,10 @@ class Store:
         self.conn.executemany("INSERT OR REPLACE INTO metric_points VALUES (?, ?, ?, ?)", [(point.sample_id, point.metric, point.phase, json.dumps(asdict(point), ensure_ascii=False)) for point in points])
         self.conn.commit()
 
+    def save_snapshot(self, sample_id: str, snapshot: dict) -> None:
+        self.conn.execute("INSERT OR REPLACE INTO sample_snapshots VALUES (?, ?)", (sample_id, json.dumps(snapshot, ensure_ascii=False)))
+        self.conn.commit()
+
     def labels(self) -> list[dict]:
         return [json.loads(row[0]) for row in self.conn.execute("SELECT payload FROM labels ORDER BY sample_id")]
 
@@ -64,6 +69,10 @@ class Store:
 
     def get_execution_log(self, sample_id: str) -> dict | None:
         row = self.conn.execute("SELECT payload FROM execution_logs WHERE sample_id = ?", (sample_id,)).fetchone()
+        return json.loads(row[0]) if row else None
+
+    def get_snapshot(self, sample_id: str) -> dict | None:
+        row = self.conn.execute("SELECT payload FROM sample_snapshots WHERE sample_id = ?", (sample_id,)).fetchone()
         return json.loads(row[0]) if row else None
 
     def metrics(self, sample_id: str, phase: str | None = None) -> list[dict]:

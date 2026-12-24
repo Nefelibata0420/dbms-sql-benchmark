@@ -31,7 +31,7 @@ from dbslowgen.m6_store.store import Store
 from dbslowgen.m6_store.dataset import export_records
 from dbslowgen.m7_analysis.report import build_report, write_report
 from dbslowgen.m7_analysis.validity import validate_labels
-from dbslowgen.pipeline import run_benchmark, run_offline
+from dbslowgen.pipeline import build_snapshot, run_benchmark, run_offline
 
 
 class ApiService:
@@ -344,6 +344,9 @@ class ApiService:
                 sample = store.get_sample(sample_id)
                 if sample:
                     metrics = store.metrics(sample_id)
+                    snapshot = store.get_snapshot(sample_id) or build_snapshot(metrics)
+                    if snapshot.get("items"):
+                        store.save_snapshot(sample_id, snapshot)
                     run_data = None if run is None else {
                         "run_id": run["run_id"],
                         "started_at": run.get("started_at"),
@@ -356,6 +359,7 @@ class ApiService:
                         "label": store.get_label(sample_id),
                         "execution": store.get_execution_log(sample_id),
                         "metrics": metrics,
+                        "snapshot": snapshot,
                         "run": run_data,
                     }
         return None

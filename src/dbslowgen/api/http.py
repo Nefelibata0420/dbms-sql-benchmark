@@ -194,7 +194,7 @@ class ApiHandler(BaseHTTPRequestHandler):
             if parts[3] == "metrics":
                 return 200, {"items": details["metrics"]}
             if parts[3] == "timeline":
-                return 200, {"items": details.get("metrics", []), "windows": details["label"].get("evidence", {}).get("windows", [])}
+                return 200, {"items": details.get("metrics", []), "windows": details["label"].get("evidence", {}).get("windows", []), "snapshot": details.get("snapshot")}
             if parts[3] == "sql":
                 return 200, self.service.sample_sql(sample_id)
         if method == "POST" and path.startswith("/samples/") and path.endswith("/rejudge"):

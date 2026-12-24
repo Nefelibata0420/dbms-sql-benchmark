@@ -13,6 +13,7 @@ data/datasets/*
 registry/*.jsonl
 registry/*.sqlite*
 registry/*.db*
+registry/api-state.json
 reports/*
 
 !data/raw/.gitkeep

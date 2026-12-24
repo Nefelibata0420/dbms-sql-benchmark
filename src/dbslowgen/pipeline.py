@@ -31,6 +31,45 @@ from dbslowgen.m7_analysis.validity import validate_labels
 from dbslowgen.m7_analysis.report import build_report
 from dbslowgen.m2_generator.generator import Generator
 
+METRIC_DISPLAY = {
+    "os.cpu.percent": {"name": "CPU 使用率", "unit": "%"},
+    "os.cpu.load1": {"name": "系统负载", "unit": ""},
+    "os.disk.read_bytes": {"name": "磁盘读取", "unit": "bytes"},
+    "os.disk.write_bytes": {"name": "磁盘写入", "unit": "bytes"},
+    "os.io.wait_percent": {"name": "I/O 等待", "unit": "%"},
+    "pg.active_sessions": {"name": "PostgreSQL 活跃连接", "unit": "个"},
+    "pg.buffers_hit_ratio": {"name": "缓冲区命中率", "unit": "%"},
+    "pg.seq_scan": {"name": "顺序扫描", "unit": "次"},
+    "pg.seq_tup_read": {"name": "顺序读取行数", "unit": "行"},
+    "pg.idx_scan": {"name": "索引扫描", "unit": "次"},
+    "pg.dead_tuples": {"name": "死元组", "unit": "行"},
+    "pg.live_tuples": {"name": "有效元组", "unit": "行"},
+    "pg.table_size_bytes": {"name": "表大小", "unit": "bytes"},
+    "pg.index_size_bytes": {"name": "索引大小", "unit": "bytes"},
+    "pg.lock_waits": {"name": "锁等待", "unit": "次"},
+    "pg.wait_event_locks": {"name": "等待事件锁", "unit": "次"},
+}
+
+def build_snapshot(points: list[Any]) -> dict[str, Any]:
+    grouped: dict[str, dict[str, Any]] = {}
+    for point in points:
+        item = asdict(point) if hasattr(point, "__dataclass_fields__") else dict(point)
+        metric = item["metric"]
+        grouped.setdefault(metric, {"metric": metric, **METRIC_DISPLAY.get(metric, {"name": metric, "unit": ""}), "before": None, "after": None, "before_ts": None, "after_ts": None})
+        if item["phase"] == "baseline":
+            grouped[metric]["before"] = item["value"]
+            grouped[metric]["before_ts"] = item["ts"]
+        if item["phase"] == "target":
+            grouped[metric]["after"] = item["value"]
+            grouped[metric]["after_ts"] = item["ts"]
+    for item in grouped.values():
+        before, after = item["before"], item["after"]
+        item["delta"] = None if before is None or after is None else after - before
+        item["change_ratio"] = None if before in (None, 0) or after is None else (after - before) / abs(before)
+        item["before_label"] = "注入前（baseline）"
+        item["after_label"] = "注入后（target）"
+    return {"comparison": "baseline_vs_target", "before_phase": "baseline", "after_phase": "target", "items": list(grouped.values())}
+
 
 @dataclass
 class OfflineRunSummary:
@@ -122,6 +161,7 @@ def _run_sample(sample: Sample, env: EnvSpec, store: Store, preparer: Environmen
     store.save_sample(sample)
     store.save_execution_log(log)
     store.save_metrics(metric_points)
+    store.save_snapshot(sample.sample_id, build_snapshot(metric_points))
     store.save_label(label)
     preparer.cleanup(sample, prepared)
     return asdict(label)
@@ -220,6 +260,7 @@ def _run_real_sample(
         store.save_sample(sample)
         store.save_execution_log(log)
         store.save_metrics(metric_points)
+        store.save_snapshot(sample.sample_id, build_snapshot(metric_points))
         store.save_label(label)
         return asdict(label)
     finally:

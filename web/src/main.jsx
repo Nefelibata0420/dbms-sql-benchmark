@@ -129,8 +129,32 @@ function RunsPage({ runs, scenarios, onRefresh }) {
 
 function ScenariosPage({ scenarios, mechanisms, onRefresh }) {
   const [message, setMessage] = useState('')
+  const [editingScenario, setEditingScenario] = useState(null)
   const [form, setForm] = useState({ scenario_id: '', name: '', mode: 'single', anomaly: 'missing_index', compound: 'missing_index,cpu_contention', duration: 60, cause_time: 30, effect_time: 60, sleep_time: 0.044, cause_count: 1, effect_count: 1, dataset_count: 1 })
   const update = (key, value) => setForm((current) => ({ ...current, [key]: value }))
+  function editScenario(scenario) {
+    const ids = (scenario.mechanisms || []).map((item) => item.id).filter(Boolean)
+    setEditingScenario(scenario)
+    setForm({
+      scenario_id: scenario.scenario_id,
+      name: scenario.name || scenario.scenario_id,
+      mode: scenario.mode || 'single',
+      anomaly: ids[0] || 'missing_index',
+      compound: ids.join(',') || 'missing_index,cpu_contention',
+      duration: scenario.background_duration_s ?? 60,
+      cause_time: scenario.cause_inject_time_s ?? 30,
+      effect_time: scenario.effect_inject_time_s ?? 60,
+      sleep_time: scenario.transaction_sleep_s ?? 0.044,
+      cause_count: scenario.cause_inject_number ?? 1,
+      effect_count: scenario.effect_inject_number ?? 1,
+      dataset_count: scenario.dataset_count ?? scenario.samples_per_mechanism ?? 1,
+    })
+    setMessage(`正在编辑 ${scenario.scenario_id}`)
+  }
+  function resetForm() {
+    setEditingScenario(null)
+    setForm({ scenario_id: '', name: '', mode: 'single', anomaly: 'missing_index', compound: 'missing_index,cpu_contention', duration: 60, cause_time: 30, effect_time: 60, sleep_time: 0.044, cause_count: 1, effect_count: 1, dataset_count: 1 })
+  }
   async function createScenario() {
     const selected = form.mode === 'single' ? [form.anomaly] : form.compound.split(',').map((item) => item.trim()).filter(Boolean)
     const known = new Set(mechanisms.map((item) => item.mechanism_id))
@@ -138,8 +162,14 @@ function ScenariosPage({ scenarios, mechanisms, onRefresh }) {
     if (!form.scenario_id || !form.name || !ids.length) { setMessage('请填写场景 ID、名称，并至少选择一个已注册异常机理。'); return }
     try {
       const payload = { scenario_id: form.scenario_id, name: form.name, env: 'docker_pg', env_id: 'docker_pg', mode: form.mode, background_duration_s: Number(form.duration), cause_inject_time_s: Number(form.cause_time), effect_inject_time_s: Number(form.effect_time), transaction_sleep_s: Number(form.sleep_time), cause_inject_number: Number(form.cause_count), effect_inject_number: Number(form.effect_count), dataset_count: Number(form.dataset_count), samples_per_mechanism: Number(form.dataset_count), mechanisms: ids.map((id) => ({ id, enabled: true, levels: [0], repeats: Number(form.dataset_count) })) }
-      await api('/scenarios', { method: 'POST', body: JSON.stringify(payload) })
-      setMessage(`场景 ${form.scenario_id} 已保存，可到 Benchmark 运行页面选择。`)
+      if (editingScenario) {
+        await api(`/scenarios/${editingScenario.scenario_id}?version=${editingScenario.version || 1}`, { method: 'PUT', body: JSON.stringify(payload) })
+        setMessage(`场景 ${form.scenario_id} 已更新。`)
+      } else {
+        await api('/scenarios', { method: 'POST', body: JSON.stringify(payload) })
+        setMessage(`场景 ${form.scenario_id} 已保存，可到 Benchmark 运行页面选择。`)
+      }
+      resetForm()
       onRefresh()
     } catch (error) { setMessage(`保存失败：${error.message}`) }
   }
@@ -158,8 +188,8 @@ function ScenariosPage({ scenarios, mechanisms, onRefresh }) {
       setMessage(`${scenario.scenario_id} 预计生成 ${result.sample_count || 0} 个样本。`)
     } catch (error) { setMessage(`预览失败：${error.message}`) }
   }
-  const rows = (items, builtin) => items.map((scenario) => [scenario.scenario_id, scenario.name || scenario.scenario_id, builtin ? '内置模板' : '用户场景', scenario.env_id || scenario.env, scenario.mechanisms?.length || 0, scenario.version || 1, <div className="table-actions"><button className="btn" onClick={() => previewScenario(scenario)}>预览</button>{builtin ? <button className="btn primary" onClick={() => copyScenario(scenario)}>复制为可编辑</button> : <span className="tag good">可编辑</span>}</div>])
-  return <PageCard title="场景配置" subtitle="内置模板用于复现实验，复制后可编辑参数"><div className="toolbar"><div className="toolbar-group"><span className="tag">{scenarios.length} 个场景</span><span className="muted">{mechanisms.length} 个可用插件</span></div><button className="btn" onClick={onRefresh}>重新加载</button></div><div className="scenario-form"><label>场景 ID<input value={form.scenario_id} placeholder="例如 dbmags-lock-slow" onChange={(event) => update('scenario_id', event.target.value)} /></label><label>场景名称<input value={form.name} placeholder="例如 锁竞争导致慢查询" onChange={(event) => update('name', event.target.value)} /></label><label>异常模式<select value={form.mode} onChange={(event) => update('mode', event.target.value)}><option value="single">单异常</option><option value="compound">多异常/组合异常</option></select></label><label>{form.mode === 'single' ? '异常机理' : '组合异常机理（逗号分隔）'}{form.mode === 'single' ? <select value={form.anomaly} onChange={(event) => update('anomaly', event.target.value)}>{mechanisms.map((item) => <option key={item.mechanism_id} value={item.mechanism_id}>{item.title || item.mechanism_id}</option>)}</select> : <input value={form.compound} onChange={(event) => update('compound', event.target.value)} />}</label><label>背景负载持续时间（秒）<input type="number" min="1" value={form.duration} onChange={(event) => update('duration', event.target.value)} /></label><label>数据集数量<input type="number" min="1" value={form.dataset_count} onChange={(event) => update('dataset_count', event.target.value)} /></label><div className="scenario-form-actions"><button className="btn primary" onClick={createScenario}>保存场景配置</button></div></div>{message && <div className="action-message">{message}</div>}<section className="scenario-section"><div className="scenario-section-title">初始化场景 <span className="tag blue">内置模板</span></div><ResourceTable columns={['场景 ID', '名称', '类型', '环境', '机理数', '版本', '操作']} rows={rows(builtins, true)} empty="暂无初始化场景" /></section><section className="scenario-section"><div className="scenario-section-title">我的场景 <span className="tag good">可编辑</span></div><ResourceTable columns={['场景 ID', '名称', '类型', '环境', '机理数', '版本', '操作']} rows={rows(users, false)} empty="暂无用户场景" /></section></PageCard>
+  const rows = (items, builtin) => items.map((scenario) => [scenario.scenario_id, scenario.name || scenario.scenario_id, builtin ? '内置模板' : '用户场景', scenario.env_id || scenario.env, scenario.mechanisms?.length || 0, scenario.version || 1, <div className="table-actions"><button className="btn" onClick={() => previewScenario(scenario)}>预览</button>{builtin ? <button className="btn primary" onClick={() => copyScenario(scenario)}>复制为可编辑</button> : <button className="btn primary" onClick={() => editScenario(scenario)}>编辑</button>}</div>])
+  return <PageCard title="场景配置" subtitle="内置模板用于复现实验，复制后可编辑参数"><div className="toolbar"><div className="toolbar-group"><span className="tag">{scenarios.length} 个场景</span><span className="muted">{mechanisms.length} 个可用插件</span></div><button className="btn" onClick={onRefresh}>重新加载</button></div><div className="scenario-form"><div className="scenario-form-title">{editingScenario ? `编辑场景：${editingScenario.scenario_id}` : '新建用户场景'}{editingScenario && <button className="btn" onClick={resetForm}>取消编辑</button>}</div><label>场景 ID<input value={form.scenario_id} disabled={Boolean(editingScenario)} placeholder="例如 dbmags-lock-slow" onChange={(event) => update('scenario_id', event.target.value)} /></label><label>场景名称<input value={form.name} placeholder="例如 锁竞争导致慢查询" onChange={(event) => update('name', event.target.value)} /></label><label>异常模式<select value={form.mode} onChange={(event) => update('mode', event.target.value)}><option value="single">单异常</option><option value="compound">多异常/组合异常</option></select></label><label>{form.mode === 'single' ? '异常机理' : '组合异常机理（逗号分隔）'}{form.mode === 'single' ? <select value={form.anomaly} onChange={(event) => update('anomaly', event.target.value)}>{mechanisms.map((item) => <option key={item.mechanism_id} value={item.mechanism_id}>{item.title || item.mechanism_id}</option>)}</select> : <input value={form.compound} onChange={(event) => update('compound', event.target.value)} />}</label><label>背景负载持续时间（秒）<input type="number" min="1" value={form.duration} onChange={(event) => update('duration', event.target.value)} /></label><label>数据集数量<input type="number" min="1" value={form.dataset_count} onChange={(event) => update('dataset_count', event.target.value)} /></label><div className="scenario-form-actions"><button className="btn primary" onClick={createScenario}>{editingScenario ? '保存修改' : '保存场景配置'}</button></div></div>{message && <div className="action-message">{message}</div>}<section className="scenario-section"><div className="scenario-section-title">初始化场景 <span className="tag blue">内置模板</span></div><ResourceTable columns={['场景 ID', '名称', '类型', '环境', '机理数', '版本', '操作']} rows={rows(builtins, true)} empty="暂无初始化场景" /></section><section className="scenario-section"><div className="scenario-section-title">我的场景 <span className="tag good">可编辑</span></div><ResourceTable columns={['场景 ID', '名称', '类型', '环境', '机理数', '版本', '操作']} rows={rows(users, false)} empty="暂无用户场景" /></section></PageCard>
 }
 function SamplesPage({ runs }) {
   const [samples, setSamples] = useState([])

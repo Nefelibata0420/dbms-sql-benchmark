@@ -1,4 +1,3 @@
-<<<<<<< HEAD
 # DBMS-SQL
 
 面向数据库管理系统的多样性慢 SQL 生成框架。
@@ -106,6 +105,22 @@ docker compose -f deploy/docker-compose.yml up -d --build web api postgres prome
 ```
 
 浏览器入口为 `http://localhost:8081`。
-=======
-# dbms-sql-benchmark
->>>>>>> 8d5d8d61908c351cbb8a52828d93e79f2cfa001b
+
+## 快速启动现有容器
+
+如果容器已经创建过，日常启动可以直接执行：
+
+```powershell
+cd "C:\Users\Public\Downloads\try\毕设"
+
+podman start `
+  dbmslatest_postgres_1 `
+  dbmslatest_postgres_exporter_1 `
+  dbmslatest_prometheus_1 `
+  dbmslatest_grafana_1 `
+  dbmslatest_api_1 `
+  dbmslatest_metrics_exporter_1 `
+  dbmslatest_web_1
+```
+
+网页入口为 `http://localhost:8081/`。API 健康检查地址为 `http://localhost:8080/api/v1/system/health`。

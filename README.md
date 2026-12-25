@@ -1,118 +1,167 @@
 # DBMS-SQL
 
-面向数据库管理系统的多样性慢 SQL 生成框架。
+面向数据库管理系统的多样性慢 SQL 生成框架，包含异常场景配置、真实 PostgreSQL 注入、Prometheus 监控、Grafana 展示、样本快照和分析报告。
 
-## 当前框架
-
-三大类和八个模块如下。
-
-```text
-环境准备
-├─ M0 配置与场景编排
-└─ M1 环境与数据准备
-
-异常生成与迭代评估
-├─ M2 慢 SQL 生成与搜索
-├─ M3 执行与异常注入
-├─ M4 监控采集
-└─ M5 强度评估与机理标注
-
-异常分析与报告
-├─ M6 存储与数据集
-└─ M7 多样性分析与有效性验证
-```
+## 功能组成
 
 系统当前冻结六种慢化机理。
 
 | 类别 | 机理 |
 |---|---|
-| SQL 自身 | missing_index、too_many_indexes |
-| 资源压力 | cpu_contention、io_contention |
-| SQL 交互 | version_chain、lock_contention |
+| SQL 自身 | `missing_index`、`too_many_indexes` |
+| 资源压力 | `cpu_contention`、`io_contention` |
+| SQL 交互 | `version_chain`、`lock_contention` |
 
-## 技术选型
-
-- Python
-- PostgreSQL 16
-- Prometheus + postgres_exporter
-- metrics_exporter、PostgreSQL 统计视图、pg_stat_statements、psutil
-- Docker Compose
-
-## 使用方式
-
-```powershell
-python -m dbslowgen doctor
-python -m dbslowgen plan --scenario smoke
-python -m dbslowgen run --scenario smoke --dry-run
-```
-
-\`run --dry-run\` 执行不连接 PostgreSQL 的离线 smoke 流程，覆盖样本计划、机理 Handler、baseline/target Latency、指标 unavailable 留痕、强度判定、SQLite 存储和 M7 有效性统计。
-
-不带 \`--dry-run\` 时执行真实 PostgreSQL benchmark。M3 记录真实 baseline/target Latency，M4 使用 Prometheus 主通道并按需回退到 PostgreSQL 统计视图和 psutil，M5 计算机理 Gate 与强度标签，M6 保存 SQLite 结果，M7 生成 B+C 多样性和有效性报告。
-
-\`latency_ratio\` 由 M5 计算，规则为 target SQL 延迟中位数除以 baseline SQL 延迟中位数。真实运行受容器资源和数据库状态影响，样本低于阈值时会完成执行并标记为 \`invalid\`。
-
-## 目录
+运行链路由以下模块组成。
 
 ```text
-config/                 YAML 配置
-src/dbslowgen/contracts/数据契约
-src/dbslowgen/m0_orchestrator/场景编排
-src/dbslowgen/m1_env_prepare/环境准备与机理插件
-src/dbslowgen/m2_generator/SQL 生成与搜索
-src/dbslowgen/m3_execution/执行与 Actor
-src/dbslowgen/m4_collector/监控采集
-src/dbslowgen/m5_judge/强度评估与标注
-src/dbslowgen/m6_store/存储与数据集
-src/dbslowgen/m7_analysis/多样性与有效性验证
-deploy/                 容器部署骨架
-tests/                  离线框架测试
-api/openapi.yaml        前后端接口机器可读契约
-docs/12-接口设计.md     接口资源、状态和事件设计
-docs/13-系统概要设计.md 系统功能、页面和 benchmark 设计
+M0 场景编排
+M1 环境与数据准备
+M2 慢 SQL 生成与搜索
+M3 执行与异常注入
+M4 监控采集
+M5 强度评估与机理标注
+M6 SQLite 存储与数据集
+M7 多样性分析与有效性验证
 ```
 
-## 验证命令
+## 容器组成
 
-docker build -f Dockerfile.sender -t dbslowgen-framework:latest .
-docker run --rm --entrypoint python dbslowgen-framework:latest -m pytest -q
+完整部署会创建以下服务。
+
+| 服务 | 作用 | 访问地址 |
+|---|---|---|
+| `web` | React 页面和 Nginx 反向代理 | `http://localhost:8081/` |
+| `api` | 场景、运行、样本和报告 API | `http://localhost:8080/` |
+| `postgres` | PostgreSQL 16 实验数据库 | 容器网络内部 `5432` |
+| `postgres_exporter` | PostgreSQL 指标采集 | 容器网络内部 `9187` |
+| `prometheus` | 时序指标存储和查询 | `http://localhost:9090/` |
+| `metrics_exporter` | 系统和实验指标导出 | 容器网络内部 |
+| `grafana` | 监控仪表盘 | `http://localhost:8081/grafana/` |
+| `sender` | 命令行 benchmark 任务 | 默认执行 smoke dry-run |
+
+网页只通过 API 读取监控快照，API 的监控主通道是 Prometheus，Grafana 由网页通过 `/grafana/` 代理访问。
+
+## 新电脑复现
+
+### 1. 安装基础软件
+
+Windows 推荐安装 Git 和 Docker Desktop，并启动 Linux containers 和 Compose。可选安装 Node.js 22 和 Python 3.11 用于本地开发。
+
+```powershell
+docker --version
+docker compose version
+git --version
+```
+
+如果使用 Podman，需要安装 Podman Desktop 和 `podman-compose`。
+
+```powershell
+podman --version
+podman-compose --version
+```
+
+### 2. 拉取代码
+
+```powershell
+git clone https://github.com/Nefelibata0420/dbms-sql-benchmark.git
+cd dbms-sql-benchmark
+```
+
+### 3. 检查 Compose 配置
+
+```powershell
 docker compose -f deploy/docker-compose.yml config --quiet
-
-## 实现边界
-
-- M3 必须分别记录 baseline 与 target 的客户端 Latency。
-- M5 使用 latency_ratio 作为强度主证据。
-- Prometheus 指标用于机理佐证。
-- 指标不可用时记录 unavailable。
-- IO 竞争 worker 使用独立行区间，避免压力源之间形成 deadlock。
-- 诊断模型训练和留出机理实验保留在 M7 的 TODO 中。
-
-## React 前端
-
-前端位于 `web/`，采用 React、Vite 和原生 CSS。浏览器监控页面只通过后端 `/api/v1/metrics/snapshot` 读取监控数据，后端的主通道为 Prometheus + `postgres_exporter`。前端不直接连接 PostgreSQL。
-
-本地开发需要安装 Node.js。
-
-```powershell
-npm install
-npm run dev
 ```
 
-Docker 部署会在 Node 构建阶段生成 React 静态文件，再由独立的 `web` 容器提供页面，并通过 Nginx 将 `/api/` 转发到 API 容器。
+### 4. 构建并启动全部容器
+
+首次启动执行下面的命令。它会构建 `api`、`web`、`sender` 和 `metrics_exporter` 镜像，并拉取 PostgreSQL、Prometheus、Grafana 和 `postgres_exporter` 镜像。
 
 ```powershell
-docker compose -f deploy/docker-compose.yml up -d --build web api postgres prometheus postgres_exporter metrics_exporter
+docker compose -f deploy/docker-compose.yml up -d --build web api postgres prometheus postgres_exporter metrics_exporter grafana sender
 ```
 
-浏览器入口为 `http://localhost:8081`。
-
-## 快速启动现有容器
-
-如果容器已经创建过，日常启动可以直接执行：
+查看容器状态。
 
 ```powershell
-cd "C:\Users\Public\Downloads\try\毕设"
+docker compose -f deploy/docker-compose.yml ps
+```
 
+`postgres` 需要先通过健康检查，API 和 exporter 会等待数据库可用。首次下载镜像可能需要几分钟。
+
+### 5. 验证服务
+
+```powershell
+(Invoke-WebRequest -UseBasicParsing http://localhost:8081/).StatusCode
+(Invoke-WebRequest -UseBasicParsing http://localhost:8080/api/v1/system/health).StatusCode
+(Invoke-WebRequest -UseBasicParsing http://localhost:9090/-/ready).StatusCode
+```
+
+三个命令都应返回 `200`。
+
+浏览器入口如下。
+
+- 总览和场景配置页面 `http://localhost:8081/`
+- Grafana `http://localhost:8081/grafana/`
+- Prometheus `http://localhost:9090/`
+- API 健康检查 `http://localhost:8080/api/v1/system/health`
+
+Grafana 默认账号是 `admin`，密码是 `admin`。网页内嵌访问启用了匿名 Viewer 权限。
+
+### 6. 运行实验
+
+网页中可以创建场景并启动 Benchmark。命令行可以运行离线 smoke 流程。
+
+```powershell
+docker compose -f deploy/docker-compose.yml run --rm api doctor
+docker compose -f deploy/docker-compose.yml run --rm api plan --scenario smoke
+docker compose -f deploy/docker-compose.yml run --rm api run --scenario smoke --dry-run
+```
+
+不带 `--dry-run` 时会连接容器中的 PostgreSQL，执行真实 baseline、异常注入、target 和 recover 流程，并把样本结果写入 `registry/`。
+
+### 7. 查看日志
+
+```powershell
+docker compose -f deploy/docker-compose.yml logs -f api
+docker compose -f deploy/docker-compose.yml logs -f web
+docker compose -f deploy/docker-compose.yml logs -f prometheus grafana
+```
+
+### 8. 停止和清理
+
+```powershell
+docker compose -f deploy/docker-compose.yml down
+```
+
+连同 PostgreSQL 数据卷一起清理。
+
+```powershell
+docker compose -f deploy/docker-compose.yml down -v
+```
+
+删除卷会清空 PostgreSQL 数据。`registry/`、`data/` 和 `reports/` 目录中的运行结果由仓库规则排除，不会自动提交到 Git。
+
+## Podman 复现
+
+Podman 使用同一份源码 Compose 文件。
+
+```powershell
+podman-compose -f deploy/docker-compose.yml config
+podman-compose -f deploy/docker-compose.yml up -d --build web api postgres prometheus postgres_exporter metrics_exporter grafana sender
+podman-compose -f deploy/docker-compose.yml ps
+```
+
+如果本机命令是 `podman compose`，可以使用等价写法。
+
+```powershell
+podman compose -f deploy/docker-compose.yml up -d --build web api postgres prometheus postgres_exporter metrics_exporter grafana sender
+```
+
+## 已创建容器的快速启动
+
+```powershell
 podman start `
   dbmslatest_postgres_1 `
   dbmslatest_postgres_exporter_1 `
@@ -123,4 +172,67 @@ podman start `
   dbmslatest_web_1
 ```
 
-网页入口为 `http://localhost:8081/`。API 健康检查地址为 `http://localhost:8080/api/v1/system/health`。
+## 本地开发
+
+### Python
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -e .[dev]
+python -m pytest -q
+python -m dbslowgen doctor
+```
+
+### React
+
+```powershell
+npm install
+npm run dev
+```
+
+生产构建使用 `Dockerfile.web`，构建阶段由 Vite 生成静态文件，运行阶段由 Nginx 提供页面并转发 `/api/` 和 `/grafana/`。
+
+## 目录
+
+```text
+config/                 YAML 配置
+src/dbslowgen/          Python 核心模块
+web/                    React + Vite 前端
+deploy/                 Docker Compose 和监控配置
+prometheus/             Prometheus 配置
+postgres_exporter/      PostgreSQL exporter 查询配置
+grafana/                Grafana 数据源和仪表盘配置
+registry/               运行时 SQLite、JSONL 和 API 状态
+tests/                  自动化测试
+docs/                   接口、概要设计和指标字典
+```
+
+## 直接构建镜像
+
+```powershell
+docker build -f Dockerfile.sender -t dbslowgen-framework:latest .
+docker build -f Dockerfile.web -t dbslowgen-web:latest .
+docker run --rm --entrypoint python dbslowgen-framework:latest -m pytest -q
+```
+
+## 数据和配置说明
+
+- PostgreSQL 默认数据库名为 `dbslowgen`
+- PostgreSQL 默认用户是 `postgres`
+- PostgreSQL 默认密码是 `postgres`
+- API 默认监听 `8080`
+- 网页默认监听 `8081`
+- Prometheus 默认监听 `9090`
+- Grafana 的默认管理员账号和密码都是 `admin`
+
+生产环境使用前应修改数据库密码、Grafana 密码和公开端口配置。
+
+## 实现边界
+
+- M3 分别记录 baseline 和 target 的客户端 Latency。
+- M5 使用 `latency_ratio` 作为强度主证据。
+- Prometheus 指标用于机理佐证。
+- 指标不可用时记录 `unavailable`。
+- IO 竞争 worker 使用独立行区间，避免压力源之间形成 deadlock。
+- 诊断模型训练和留出机理实验保留在 M7 的 TODO 中。

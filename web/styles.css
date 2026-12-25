@@ -16,7 +16,7 @@
 .scenario-form-actions { display:flex; align-items:end; }
 .scenario-section { margin-top:14px; } .scenario-section-title { display:flex; gap:8px; align-items:center; margin-bottom:8px; font-size:12px; font-weight:700; } .table-actions { display:flex; gap:6px; align-items:center; }
 .scenario-form-title { grid-column:1 / -1; display:flex; align-items:center; justify-content:space-between; color:var(--text); font-size:12px; font-weight:700; }
-.scenario-form-wide { grid-column:1 / -1; } .scenario-form textarea { min-height:140px; resize:vertical; padding:8px 9px; border:1px solid var(--border); border-radius:3px; color:var(--text); background:var(--panel-raised); font:11px 'IBM Plex Mono',monospace; }
+.scenario-form-wide { grid-column:1 / -1; } .mechanism-inputs { display:grid; gap:8px; padding:12px; border:1px solid var(--border); background:var(--panel-raised); } .mechanism-inputs-title { color:var(--text); font-size:12px; font-weight:700; } .mechanism-input-row { display:grid; grid-template-columns:2fr 1fr 1fr; gap:10px; align-items:end; padding:8px 0; border-top:1px solid rgba(255,255,255,.06); } .mechanism-input-row label { display:grid; gap:5px; color:var(--muted); font-size:11px; } .mechanism-input-row .mechanism-check { display:flex; grid-template-columns:none; align-items:center; gap:8px; color:var(--text); }
 .clickable-row { cursor:pointer; }
 .clickable-row:hover { background:rgba(54,211,153,.08); }
 .sample-detail { margin-top:16px; }

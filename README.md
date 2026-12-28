@@ -236,3 +236,49 @@ docker run --rm --entrypoint python dbslowgen-framework:latest -m pytest -q
 - 指标不可用时记录 `unavailable`。
 - IO 竞争 worker 使用独立行区间，避免压力源之间形成 deadlock。
 - 诊断模型训练和留出机理实验保留在 M7 的 TODO 中。
+
+## 公网部署到 zyy-dbms.xyz
+
+公网部署建议使用 Docker Compose 加 Caddy。只有 web 绑定到本机的 8081，API、Prometheus、Grafana 和 PostgreSQL 留在容器网络内部。
+
+服务器上执行：
+
+~~~bash
+cd /opt
+git clone https://github.com/Nefelibata0420/dbms-sql-benchmark.git
+cd dbms-sql-benchmark
+cp deploy/.env.example deploy/.env
+nano deploy/.env
+~~~
+
+至少修改下面两个值：
+
+~~~env
+POSTGRES_PASSWORD=设置强密码
+GRAFANA_ADMIN_PASSWORD=设置强密码
+PUBLIC_HOST=zyy-dbms.xyz
+~~~
+
+启动生产 Compose 覆盖配置：
+
+~~~bash
+docker compose --env-file deploy/.env   -f deploy/docker-compose.yml   -f deploy/docker-compose.prod.yml   up -d --build web api postgres prometheus postgres_exporter metrics_exporter grafana
+~~~
+
+安装 Caddy 并创建 /etc/caddy/Caddyfile：
+
+~~~caddyfile
+zyy-dbms.xyz {
+    reverse_proxy 127.0.0.1:8081
+    encode gzip
+}
+~~~
+
+启动 Caddy 后访问：
+
+~~~text
+https://zyy-dbms.xyz/
+https://zyy-dbms.xyz/grafana/
+~~~
+
+域名 DNS 需要有一条 A 记录：zyy-dbms.xyz -> 8.155.129.138。云服务器安全组只开放 22、80 和 443，不要公开 5432、8080、9090、3000 和 9187。

@@ -1,0 +1,13 @@
+services:
+  web:
+    ports:
+      - "127.0.0.1:8081:80"
+
+  api:
+    ports: []
+
+  prometheus:
+    ports: []
+
+  grafana:
+    ports: []

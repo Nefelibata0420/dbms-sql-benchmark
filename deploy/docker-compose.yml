@@ -18,9 +18,9 @@ services:
     environment:
       DBSLOWGEN_PG_HOST: postgres
       DBSLOWGEN_PG_PORT: 5432
-      DBSLOWGEN_PG_DB: dbslowgen
-      DBSLOWGEN_PG_USER: postgres
-      DBSLOWGEN_PG_PASSWORD: postgres
+      DBSLOWGEN_PG_DB: ${POSTGRES_DB:-dbslowgen}
+      DBSLOWGEN_PG_USER: ${POSTGRES_USER:-postgres}
+      DBSLOWGEN_PG_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
     volumes:
       - ../registry:/app/registry
     networks: [benchmark, observability, frontend]
@@ -35,9 +35,9 @@ services:
     environment:
       DBSLOWGEN_PG_HOST: postgres
       DBSLOWGEN_PG_PORT: 5432
-      DBSLOWGEN_PG_DB: dbslowgen
-      DBSLOWGEN_PG_USER: postgres
-      DBSLOWGEN_PG_PASSWORD: postgres
+      DBSLOWGEN_PG_DB: ${POSTGRES_DB:-dbslowgen}
+      DBSLOWGEN_PG_USER: ${POSTGRES_USER:-postgres}
+      DBSLOWGEN_PG_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
     networks: [benchmark, observability]
     depends_on:
       postgres:
@@ -45,9 +45,9 @@ services:
   postgres:
     image: postgres:16
     environment:
-      POSTGRES_DB: dbslowgen
-      POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: ${POSTGRES_DB:-dbslowgen}
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U postgres -d dbslowgen"]
       interval: 5s
@@ -66,7 +66,7 @@ services:
   postgres_exporter:
     image: prometheuscommunity/postgres-exporter:v0.15.0
     environment:
-      DATA_SOURCE_NAME: postgresql://postgres:postgres@postgres:5432/dbslowgen?sslmode=disable
+      DATA_SOURCE_NAME: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-dbslowgen}?sslmode=disable
       PG_EXPORTER_EXTEND_QUERY_PATH: /etc/postgres_exporter/queries.yaml
     volumes:
       - ./postgres_exporter/queries.yaml:/etc/postgres_exporter/queries.yaml:ro
@@ -86,12 +86,12 @@ services:
     image: grafana/grafana:11.1.0
     environment:
       GF_SECURITY_ADMIN_USER: admin
-      GF_SECURITY_ADMIN_PASSWORD: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
       GF_SECURITY_ALLOW_EMBEDDING: "true"
       GF_AUTH_ANONYMOUS_ENABLED: "true"
       GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
       GF_SERVER_SERVE_FROM_SUB_PATH: "true"
-      GF_SERVER_ROOT_URL: http://localhost:8081/grafana/
+      GF_SERVER_ROOT_URL: https://${PUBLIC_HOST:-localhost}/grafana/
     volumes:
       - ./grafana/provisioning:/etc/grafana/provisioning:ro
     networks: [observability]

@@ -119,7 +119,8 @@ class ApiHandler(BaseHTTPRequestHandler):
         if method == "POST" and path == "/runs":
             return 201, self.service.create_run(_read_json(self))
         if method == "GET" and path == "/runs":
-            return 200, {"items": list(self.service.runs.values()), "total": len(self.service.runs)}
+            runs = self.service.run_list()
+            return 200, {"items": runs, "total": len(runs)}
         if method in {"GET", "POST"} and path.startswith("/runs/"):
             parts = path.split("/")
             run_id = parts[2]

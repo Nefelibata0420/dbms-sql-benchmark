@@ -6,6 +6,7 @@
 
 import os
 import json
+import threading
 import time
 from dataclasses import asdict
 from datetime import datetime, timezone
@@ -46,15 +47,23 @@ class ApiService:
         self.datasets: dict[str, dict[str, Any]] = {}
         self.analysis_jobs: dict[str, dict[str, Any]] = {}
         self.reports: dict[str, dict[str, Any]] = {}
+        self._lock = threading.RLock()
+        self._workers: dict[str, threading.Thread] = {}
         self._restore_runtime_state()
 
     def _persist_runtime_state(self) -> None:
-        self.layout.ensure_runtime_dirs()
-        state_path = self.layout.registry / "api-state.json"
-        state_path.write_text(
-            json.dumps({"scenarios": self.scenarios, "runs": self.runs}, ensure_ascii=False, indent=2),
-            encoding="utf-8",
-        )
+        with self._lock:
+            self.layout.ensure_runtime_dirs()
+            state_path = self.layout.registry / "api-state.json"
+            temp_path = state_path.with_name(f".{state_path.name}.tmp")
+            try:
+                temp_path.write_text(
+                    json.dumps({"scenarios": self.scenarios, "runs": self.runs}, ensure_ascii=False, indent=2),
+                    encoding="utf-8",
+                )
+                os.replace(temp_path, state_path)
+            finally:
+                temp_path.unlink(missing_ok=True)
 
     def _restore_runtime_state(self) -> None:
         state_path = self.layout.registry / "api-state.json"
@@ -64,10 +73,23 @@ class ApiService:
             state = json.loads(state_path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return
-        self.scenarios.update({str(key): value for key, value in dict(state.get("scenarios", {})).items()})
-        self.runs.update({str(key): value for key, value in dict(state.get("runs", {})).items()})
-        for run_id in self.runs:
+        with self._lock:
+            self.scenarios.update({str(key): value for key, value in dict(state.get("scenarios", {})).items()})
+            self.runs.update({str(key): value for key, value in dict(state.get("runs", {})).items()})
+        interrupted = False
+        for run_id, run in self.runs.items():
             self.events.setdefault(run_id, [])
+            if not isinstance(run, dict) or run.get("status") != "running":
+                continue
+            run["status"] = "failed"
+            run["error"] = {
+                "code": "RUN_INTERRUPTED",
+                "message": "API 服务在运行过程中中断，任务已标记为失败，可重新启动",
+            }
+            self._event(run_id, "run.error", run_id, run["error"])
+            interrupted = True
+        if interrupted:
+            self._persist_runtime_state()
 
     def health(self) -> dict[str, Any]:
         postgresql = "unavailable"
@@ -156,62 +178,68 @@ class ApiService:
             scenario["editable"] = False
             scenario["version"] = int(scenario.get("version", 1))
             builtin.append(scenario)
-        return builtin + [
-            {**scenario, "source": "user", "editable": True}
-            for scenario in self.scenarios.values()
-        ]
+        with self._lock:
+            user_scenarios = [
+                {**scenario, "source": "user", "editable": True}
+                for scenario in self.scenarios.values()
+            ]
+        return builtin + user_scenarios
 
     def create_scenario(self, payload: dict[str, Any]) -> dict[str, Any]:
-        scenario_id = str(payload.get("scenario_id") or stable_id("scenario", payload))
-        scenario = dict(payload)
-        scenario["scenario_id"] = scenario_id
-        scenario["version"] = int(scenario.get("version", 1))
-        scenario["source"] = "user"
-        scenario["editable"] = True
-        self.scenarios[scenario_id] = scenario
-        self._persist_runtime_state()
-        return scenario
+        with self._lock:
+            scenario_id = str(payload.get("scenario_id") or stable_id("scenario", payload))
+            scenario = dict(payload)
+            scenario["scenario_id"] = scenario_id
+            scenario["version"] = int(scenario.get("version", 1))
+            scenario["source"] = "user"
+            scenario["editable"] = True
+            self.scenarios[scenario_id] = scenario
+            self._persist_runtime_state()
+            return dict(scenario)
 
     def copy_scenario(self, scenario_id: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
-        source = self.get_scenario(scenario_id)
-        if source is None:
-            raise KeyError("场景不存在")
-        payload = payload or {}
-        new_id = str(payload.get("scenario_id") or f"{scenario_id}-copy")
-        if new_id in self.scenarios or any(item.get("scenario_id") == new_id for item in self.scenario_list()):
-            suffix = 2
-            candidate = f"{new_id}-{suffix}"
-            while candidate in self.scenarios or any(item.get("scenario_id") == candidate for item in self.scenario_list()):
-                suffix += 1
+        with self._lock:
+            source = self.get_scenario(scenario_id)
+            if source is None:
+                raise KeyError("场景不存在")
+            payload = payload or {}
+            new_id = str(payload.get("scenario_id") or f"{scenario_id}-copy")
+            if new_id in self.scenarios or any(item.get("scenario_id") == new_id for item in self.scenario_list()):
+                suffix = 2
                 candidate = f"{new_id}-{suffix}"
-            new_id = candidate
-        copied = json.loads(json.dumps(source, ensure_ascii=False))
-        copied["scenario_id"] = new_id
-        copied["name"] = payload.get("name") or f"{source.get('name', scenario_id)}（副本）"
-        copied["version"] = 1
-        copied["source"] = "user"
-        copied["editable"] = True
-        self.scenarios[new_id] = copied
-        self._persist_runtime_state()
-        return copied
+                while candidate in self.scenarios or any(item.get("scenario_id") == candidate for item in self.scenario_list()):
+                    suffix += 1
+                    candidate = f"{new_id}-{suffix}"
+                new_id = candidate
+            copied = json.loads(json.dumps(source, ensure_ascii=False))
+            copied["scenario_id"] = new_id
+            copied["name"] = payload.get("name") or f"{source.get('name', scenario_id)}（副本）"
+            copied["version"] = 1
+            copied["source"] = "user"
+            copied["editable"] = True
+            self.scenarios[new_id] = copied
+            self._persist_runtime_state()
+            return dict(copied)
 
     def update_scenario(self, scenario_id: str, payload: dict[str, Any], version: int | None = None) -> dict[str, Any]:
-        scenario = self.scenarios.get(scenario_id)
-        if scenario is None:
-            raise KeyError("场景不存在或不是可编辑草稿")
-        current_version = int(scenario.get("version", 1))
-        if version is not None and version != current_version:
-            raise ValueError(f"场景版本冲突，当前版本为 {current_version}")
-        updated = dict(payload)
-        updated["scenario_id"] = scenario_id
-        updated["version"] = current_version + 1
-        self.scenarios[scenario_id] = updated
-        self._persist_runtime_state()
-        return updated
+        with self._lock:
+            scenario = self.scenarios.get(scenario_id)
+            if scenario is None:
+                raise KeyError("场景不存在或不是可编辑草稿")
+            current_version = int(scenario.get("version", 1))
+            if version is not None and version != current_version:
+                raise ValueError(f"场景版本冲突，当前版本为 {current_version}")
+            updated = dict(payload)
+            updated["scenario_id"] = scenario_id
+            updated["version"] = current_version + 1
+            self.scenarios[scenario_id] = updated
+            self._persist_runtime_state()
+            return dict(updated)
 
     def get_scenario(self, scenario_id: str) -> dict[str, Any] | None:
-        if scenario_id in self.scenarios:
-            return {**self.scenarios[scenario_id], "source": "user", "editable": True}
+        with self._lock:
+            if scenario_id in self.scenarios:
+                return {**self.scenarios[scenario_id], "source": "user", "editable": True}
         try:
             scenario = load_scenario(scenario_id)
             return {**scenario, "source": "builtin", "editable": False, "version": int(scenario.get("version", 1))}
@@ -245,136 +273,204 @@ class ApiService:
         if not scenario_id_value:
             raise ValidationError("scenario_id 不能为空")
         scenario_id = str(scenario_id_value)
-        if self.get_scenario(scenario_id) is None:
-            raise KeyError("场景不存在")
-        run_id = stable_id("run", [scenario_id, len(self.runs), payload])
-        run = {
-            "run_id": run_id,
-            "scenario_id": scenario_id,
-            "status": "draft",
-            "execution_mode": payload.get("execution_mode", "benchmark"),
-            "progress": {"total": 0, "completed": 0, "failed": 0, "percent": 0.0},
-            "current_sample_id": None,
-            "version": 1,
-            "summary": None,
-        }
-        self.runs[run_id] = run
-        self.events[run_id] = []
-        self._persist_runtime_state()
-        self._event(run_id, "run.status", run_id, {"status": "draft"})
-        return run
+        with self._lock:
+            if self.get_scenario(scenario_id) is None:
+                raise KeyError("场景不存在")
+            run_id = stable_id("run", [scenario_id, len(self.runs), payload])
+            run = {
+                "run_id": run_id,
+                "scenario_id": scenario_id,
+                "status": "draft",
+                "execution_mode": payload.get("execution_mode", "benchmark"),
+                "progress": {"total": 0, "completed": 0, "failed": 0, "percent": 0.0},
+                "current_sample_id": None,
+                "version": 1,
+                "summary": None,
+            }
+            self.runs[run_id] = run
+            self.events[run_id] = []
+            self._persist_runtime_state()
+            self._event(run_id, "run.status", run_id, {"status": "draft"})
+            return dict(run)
 
     def get_run(self, run_id: str) -> dict[str, Any] | None:
-        return self.runs.get(run_id)
+        with self._lock:
+            run = self.runs.get(run_id)
+            return dict(run) if run is not None else None
+
+    def run_list(self) -> list[dict[str, Any]]:
+        with self._lock:
+            return [dict(run) for run in self.runs.values()]
 
     def start_run(self, run_id: str) -> dict[str, Any]:
-        run = self.runs.get(run_id)
-        if run is None:
-            raise KeyError("运行不存在")
-        if run["status"] not in {"draft", "queued", "failed"}:
-            raise ValueError("当前运行状态不允许启动")
-        started_at = time.time()
-        run["started_at"] = started_at
-        run["monitoring_from"] = started_at - 30
-        run["monitoring_to"] = None
-        if run["execution_mode"] == "benchmark":
-            run["status"] = "running"
-            self._event(run_id, "run.status", run_id, {"status": "running"})
-            scenario = self.scenarios.get(run["scenario_id"]) or load_scenario(run["scenario_id"] )
+        with self._lock:
+            run = self._require_run(run_id)
+            status = run["status"]
+            if status not in {"draft", "queued", "failed"}:
+                raise ValueError(
+                    f"当前运行状态为 {status}，只允许从 draft、queued 或 failed 启动"
+                )
+            active = next(
+                (item for item in self.runs.values() if item.get("status") == "running"),
+                None,
+            )
+            if active is not None:
+                raise ValueError(
+                    f"已有运行 {active['run_id']} 正在执行，请等待完成后再启动"
+                )
             try:
-                summary = run_benchmark(scenario, self.layout.registry / (run_id + ".sqlite3"))
+                scenario = self.scenarios.get(run["scenario_id"]) or load_scenario(
+                    run["scenario_id"]
+                )
             except Exception as exc:
                 run["status"] = "failed"
-                run["error"] = {"code": "BENCHMARK_EXECUTION_FAILED", "message": str(exc)}
-                self._persist_runtime_state()
+                run["error"] = {"code": "SCENARIO_LOAD_FAILED", "message": str(exc)}
                 self._event(run_id, "run.error", run_id, run["error"])
-                return run
-            run["status"] = "completed"
-            completed_at = time.time()
-            run["completed_at"] = completed_at
-            run["monitoring_to"] = completed_at + 30
-            run["progress"] = {"total": summary.sample_count, "completed": summary.sample_count, "failed": summary.invalid_count, "percent": 100.0}
-            run["summary"] = summary.as_dict()
-            if summary.labels:
-                run["current_sample_id"] = summary.labels[-1]["sample_id"]
-            self._event(run_id, "run.progress", run_id, run["progress"])
-            self._event(run_id, "run.completed", run_id, {"status": "completed"})
-            self._persist_runtime_state()
-            return run
+                self._persist_runtime_state()
+                return dict(run)
 
-        run["status"] = "running"
-        self._event(run_id, "run.status", run_id, {"status": "running"})
-        scenario = self.scenarios.get(run["scenario_id"]) or load_scenario(run["scenario_id"])
-        summary = run_offline(scenario, self.layout.registry / (run_id + ".sqlite3"))
-        run["status"] = "completed"
-        completed_at = time.time()
-        run["completed_at"] = completed_at
-        run["monitoring_to"] = completed_at + 30
-        run["progress"] = {"total": summary.sample_count, "completed": summary.sample_count, "failed": summary.invalid_count, "percent": 100.0}
-        run["summary"] = summary.as_dict()
-        if summary.labels:
-            run["current_sample_id"] = summary.labels[-1]["sample_id"]
-        self._event(run_id, "run.progress", run_id, run["progress"])
-        self._event(run_id, "run.completed", run_id, {"status": "completed"})
-        self._persist_runtime_state()
-        return run
+            started_at = time.time()
+            run["started_at"] = started_at
+            run["completed_at"] = None
+            run["monitoring_from"] = started_at - 30
+            run["monitoring_to"] = None
+            run["error"] = None
+            run["status"] = "running"
+            self._event(run_id, "run.status", run_id, {"status": "running"})
+            self._persist_runtime_state()
+
+            worker = threading.Thread(
+                target=self._execute_run,
+                args=(run_id, dict(scenario), run["execution_mode"]),
+                name=f"dbslowgen-{run_id[:12]}",
+                daemon=True,
+            )
+            self._workers[run_id] = worker
+            try:
+                worker.start()
+            except RuntimeError as exc:
+                self._workers.pop(run_id, None)
+                run["status"] = "failed"
+                run["error"] = {"code": "WORKER_START_FAILED", "message": str(exc)}
+                self._event(run_id, "run.error", run_id, run["error"])
+                self._persist_runtime_state()
+            return dict(run)
+
+    def _execute_run(
+        self,
+        run_id: str,
+        scenario: dict[str, Any],
+        execution_mode: str,
+    ) -> None:
+        store_path = self.layout.registry / (run_id + ".sqlite3")
+        try:
+            if execution_mode == "benchmark":
+                summary = run_benchmark(scenario, store_path)
+            else:
+                summary = run_offline(scenario, store_path)
+        except Exception as exc:
+            error_code = (
+                "BENCHMARK_EXECUTION_FAILED"
+                if execution_mode == "benchmark"
+                else "RUN_EXECUTION_FAILED"
+            )
+            with self._lock:
+                run = self.runs.get(run_id)
+                if run is not None and run.get("status") == "running":
+                    run["status"] = "failed"
+                    run["error"] = {"code": error_code, "message": str(exc)}
+                    self._event(run_id, "run.error", run_id, run["error"])
+                    self._persist_runtime_state()
+        else:
+            with self._lock:
+                run = self.runs.get(run_id)
+                if run is not None and run.get("status") == "running":
+                    completed_at = time.time()
+                    run["status"] = "completed"
+                    run["completed_at"] = completed_at
+                    run["monitoring_to"] = completed_at + 30
+                    run["progress"] = {
+                        "total": summary.sample_count,
+                        "completed": summary.sample_count,
+                        "failed": summary.invalid_count,
+                        "percent": 100.0,
+                    }
+                    run["summary"] = summary.as_dict()
+                    if summary.labels:
+                        run["current_sample_id"] = summary.labels[-1]["sample_id"]
+                    self._event(run_id, "run.progress", run_id, run["progress"])
+                    self._event(run_id, "run.completed", run_id, {"status": "completed"})
+                    self._persist_runtime_state()
+        finally:
+            with self._lock:
+                self._workers.pop(run_id, None)
 
     def pause_run(self, run_id: str) -> dict[str, Any]:
-        run = self._require_run(run_id)
-        if run["status"] not in {"draft", "queued", "failed"}:
-            raise ValueError("当前运行只能在样本边界暂停")
-        run["status"] = "paused"
-        self._event(run_id, "run.status", run_id, {"status": "paused"})
-        self._persist_runtime_state()
-        return run
+        with self._lock:
+            run = self._require_run(run_id)
+            if run["status"] not in {"draft", "queued", "failed"}:
+                raise ValueError("当前运行只能在样本边界暂停")
+            run["status"] = "paused"
+            self._event(run_id, "run.status", run_id, {"status": "paused"})
+            self._persist_runtime_state()
+            return dict(run)
 
     def resume_run(self, run_id: str) -> dict[str, Any]:
-        run = self._require_run(run_id)
-        if run["status"] != "paused":
-            raise ValueError("当前运行不处于 paused 状态")
-        run["status"] = "queued"
-        self._event(run_id, "run.status", run_id, {"status": "queued"})
-        self._persist_runtime_state()
-        return run
+        with self._lock:
+            run = self._require_run(run_id)
+            if run["status"] != "paused":
+                raise ValueError("当前运行不处于 paused 状态")
+            run["status"] = "queued"
+            self._event(run_id, "run.status", run_id, {"status": "queued"})
+            self._persist_runtime_state()
+            return dict(run)
 
     def cancel_run(self, run_id: str) -> dict[str, Any]:
-        run = self._require_run(run_id)
-        if run["status"] in {"completed", "canceled"}:
-            raise ValueError("当前运行已结束，不能取消")
-        run["status"] = "canceled"
-        self._event(run_id, "run.status", run_id, {"status": "canceled"})
-        self._persist_runtime_state()
-        return run
+        with self._lock:
+            run = self._require_run(run_id)
+            if run["status"] == "running":
+                raise ValueError("运行正在后台执行，暂不支持取消，请等待完成")
+            if run["status"] in {"completed", "canceled"}:
+                raise ValueError("当前运行已结束，不能取消")
+            run["status"] = "canceled"
+            self._event(run_id, "run.status", run_id, {"status": "canceled"})
+            self._persist_runtime_state()
+            return dict(run)
 
     def retry_run(self, run_id: str) -> dict[str, Any]:
-        run = self._require_run(run_id)
-        if run["status"] != "failed":
-            raise ValueError("只有 failed 运行可以重试")
-        run["status"] = "queued"
-        run["error"] = None
-        self._event(run_id, "run.status", run_id, {"status": "queued"})
-        self._persist_runtime_state()
-        return run
+        with self._lock:
+            run = self._require_run(run_id)
+            if run["status"] != "failed":
+                raise ValueError("只有 failed 运行可以重试")
+            run["status"] = "queued"
+            run["error"] = None
+            self._event(run_id, "run.status", run_id, {"status": "queued"})
+            self._persist_runtime_state()
+            return dict(run)
 
     def run_samples(self, run_id: str) -> list[dict[str, Any]]:
-        run = self.runs.get(run_id)
-        if run is None:
-            raise KeyError("运行不存在")
-        if not run.get("summary"):
-            return []
-        return run["summary"].get("labels", [])
+        with self._lock:
+            run = self.runs.get(run_id)
+            if run is None:
+                raise KeyError("运行不存在")
+            if not run.get("summary"):
+                return []
+            return list(run["summary"].get("labels", []))
 
     def sample(self, sample_id: str) -> dict[str, Any] | None:
-        for run in self.runs.values():
-            if not run.get("summary"):
-                continue
-            for label in run["summary"].get("labels", []):
-                if label.get("sample_id") == sample_id:
-                    return label
+        with self._lock:
+            for run in self.runs.values():
+                if not run.get("summary"):
+                    continue
+                for label in run["summary"].get("labels", []):
+                    if label.get("sample_id") == sample_id:
+                        return label
         return None
 
     def sample_details(self, sample_id: str) -> dict[str, Any] | None:
-        candidates = [(run, self.layout.registry / (run["run_id"] + ".sqlite3")) for run in self.runs.values()]
+        with self._lock:
+            runs = [dict(run) for run in self.runs.values()]
+        candidates = [(run, self.layout.registry / (run["run_id"] + ".sqlite3")) for run in runs]
         known_paths = {path for _, path in candidates}
         candidates.extend((None, path) for path in self.layout.registry.glob("*.sqlite3") if path not in known_paths)
         for run, path in candidates:
@@ -459,8 +555,10 @@ class ApiService:
         from dbslowgen.m5_judge.judge import judge
 
         label = judge(execution, label.expected_mechanism, metrics)
-        for run in self.runs.values():
-            path = self.layout.registry / (run["run_id"] + ".sqlite3")
+        with self._lock:
+            run_ids = [run["run_id"] for run in self.runs.values()]
+        for run_id in run_ids:
+            path = self.layout.registry / (run_id + ".sqlite3")
             if path.exists():
                 with Store(path) as store:
                     if store.get_sample(sample_id):
@@ -469,9 +567,10 @@ class ApiService:
         return asdict(label)
 
     def events_for(self, run_id: str) -> list[dict[str, Any]]:
-        if run_id not in self.runs:
-            raise KeyError("运行不存在")
-        return list(self.events.get(run_id, []))
+        with self._lock:
+            if run_id not in self.runs:
+                raise KeyError("运行不存在")
+            return list(self.events.get(run_id, []))
 
     def list_datasets(self) -> list[dict[str, Any]]:
         return list(self.datasets.values())
@@ -481,11 +580,12 @@ class ApiService:
         if not source_run_ids:
             raise ValidationError("source_run_ids 不能为空")
         records: list[dict[str, Any]] = []
-        for run_id in source_run_ids:
-            run = self.runs.get(run_id)
-            if run is None or not run.get("summary"):
-                raise KeyError("运行不存在或尚未完成")
-            records.extend(run["summary"].get("labels", []))
+        with self._lock:
+            for run_id in source_run_ids:
+                run = self.runs.get(run_id)
+                if run is None or not run.get("summary"):
+                    raise KeyError("运行不存在或尚未完成")
+                records.extend(run["summary"].get("labels", []))
         dataset_id = stable_id("dataset", [source_run_ids, payload.get("filters", {})])
         dataset = {
             "dataset_id": dataset_id,
@@ -544,15 +644,16 @@ class ApiService:
         return list(self.reports.values())
 
     def _event(self, run_id: str, event_type: str, resource_id: str, payload: dict[str, Any]) -> None:
-        event = {
-            "event_id": stable_id("event", [run_id, len(self.events.get(run_id, [])), event_type, resource_id]),
-            "run_id": run_id,
-            "event_type": event_type,
-            "occurred_at": "generated-at-runtime",
-            "resource_id": resource_id,
-            "payload": payload,
-        }
-        self.events.setdefault(run_id, []).append(event)
+        with self._lock:
+            event = {
+                "event_id": stable_id("event", [run_id, len(self.events.get(run_id, [])), event_type, resource_id]),
+                "run_id": run_id,
+                "event_type": event_type,
+                "occurred_at": "generated-at-runtime",
+                "resource_id": resource_id,
+                "payload": payload,
+            }
+            self.events.setdefault(run_id, []).append(event)
 
     def _require_run(self, run_id: str) -> dict[str, Any]:
         run = self.runs.get(run_id)

@@ -36,8 +36,8 @@ function App() {
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
 
-  async function refresh() {
-    setLoading(true)
+  async function refresh(showLoading = true) {
+    if (showLoading) setLoading(true)
     setError('')
     const results = await Promise.allSettled([
       api('/system/health'), api('/metrics/snapshot'), api('/runs'),
@@ -53,10 +53,25 @@ function App() {
     if (mechanismsResult.status === 'fulfilled') setMechanisms(mechanismsResult.value.items || [])
     const failed = results.find((result) => result.status === 'rejected')
     if (failed) setError(failed.reason.message)
-    setLoading(false)
+    if (showLoading) setLoading(false)
   }
 
   useEffect(() => { refresh() }, [])
+  const hasRunning = runs.some((run) => run.status === 'running')
+  useEffect(() => {
+    if (!hasRunning) return undefined
+    let active = true
+    let timer
+    async function poll() {
+      await refresh(false)
+      if (active) timer = window.setTimeout(poll, 2000)
+    }
+    timer = window.setTimeout(poll, 2000)
+    return () => {
+      active = false
+      window.clearTimeout(timer)
+    }
+  }, [hasRunning])
   const title = navItems.find((item) => item.id === page)?.label || '总览仪表盘'
 
   return <div className="shell">
@@ -119,12 +134,38 @@ function RunsPage({ runs, scenarios, onRefresh }) {
   const [message, setMessage] = useState('')
   const [scenarioId, setScenarioId] = useState('')
   const [executionMode, setExecutionMode] = useState('benchmark')
+  const [startingRunId, setStartingRunId] = useState('')
+  const activeRun = runs.find((run) => run.status === 'running')
+  const startableStatuses = ['draft', 'queued', 'failed']
   async function createRun() {
     if (!scenarioId) { setMessage('请先选择一个已配置场景。'); return }
     try { const created = await api('/runs', { method: 'POST', body: JSON.stringify({ scenario_id: scenarioId, execution_mode: executionMode, dry_run: executionMode === 'dry_run' }) }); setMessage(`已创建运行 ${created.run_id || '任务'}，请点击“启动”执行。`); onRefresh() } catch (error) { setMessage(`创建失败：${error.message}`) }
   }
-  async function startRun(runId) { try { const result = await api(`/runs/${runId}/start`, { method: 'POST' }); setMessage(`运行 ${runId} 已执行：${result.status}，样本 ${result.progress?.completed || 0} 条。`); onRefresh() } catch (error) { setMessage(`启动失败：${error.message}`) } }
-  return <PageCard title="Benchmark 运行" subtitle="真实运行会连接 PostgreSQL、启动异常 Actor，并将 Prometheus 时间窗对齐到 Grafana"><div className="toolbar"><div className="toolbar-group"><span className="tag">{runs.length} 个运行</span><span className="muted">{scenarios.length} 个可用场景</span></div><select className="select-control" value={scenarioId} onChange={(event) => setScenarioId(event.target.value)}><option value="">选择场景</option>{scenarios.map((scenario) => <option key={scenario.scenario_id} value={scenario.scenario_id}>{scenario.name || scenario.scenario_id}</option>)}</select><select className="select-control" value={executionMode} onChange={(event) => setExecutionMode(event.target.value)}><option value="benchmark">真实监控运行</option><option value="dry_run">离线演示运行</option></select><button className="btn primary" onClick={createRun}>创建运行</button></div>{message && <div className="action-message">{message}</div>}<div className="table-wrap"><table><thead><tr>{['运行 ID','场景','状态','进度','操作'].map((column) => <th key={column}>{column}</th>)}</tr></thead><tbody>{runs.length ? runs.map((run) => <tr key={run.run_id}><td className="mono">{run.run_id}</td><td>{run.scenario_id}</td><td>{run.status}</td><td>{run.progress?.percent ?? 0}%</td><td><button className="btn" disabled={['running','completed'].includes(run.status)} onClick={() => startRun(run.run_id)}>{run.status === 'completed' ? '已完成' : '启动'}</button></td></tr>) : <tr><td colSpan="5" className="empty">暂无运行记录</td></tr>}</tbody></table></div></PageCard>
+  async function startRun(runId) {
+    if (startingRunId) return
+    setStartingRunId(runId)
+    setMessage('')
+    try {
+      const result = await api(`/runs/${runId}/start`, { method: 'POST' })
+      setMessage(result.status === 'running' ? `运行 ${runId} 已在后台启动，页面会自动刷新进度。` : `运行 ${runId} 状态：${result.status}`)
+      await onRefresh()
+    } catch (error) {
+      await onRefresh()
+      setMessage(`启动失败：${error.message}`)
+    } finally {
+      setStartingRunId('')
+    }
+  }
+  function actionLabel(run) {
+    if (startingRunId === run.run_id) return '启动中…'
+    return { draft: '启动', queued: '启动', failed: '重试', running: '运行中', completed: '已完成', paused: '已暂停', canceled: '已取消' }[run.status] || '不可启动'
+  }
+  return <PageCard title="Benchmark 运行" subtitle="真实运行会在后台连接 PostgreSQL、启动异常 Actor，并将 Prometheus 时间窗对齐到 Grafana">
+    <div className="toolbar"><div className="toolbar-group"><span className="tag">{runs.length} 个运行</span><span className="muted">{scenarios.length} 个可用场景</span></div><select className="select-control" value={scenarioId} onChange={(event) => setScenarioId(event.target.value)}><option value="">选择场景</option>{scenarios.map((scenario) => <option key={scenario.scenario_id} value={scenario.scenario_id}>{scenario.name || scenario.scenario_id}</option>)}</select><select className="select-control" value={executionMode} onChange={(event) => setExecutionMode(event.target.value)}><option value="benchmark">真实监控运行</option><option value="dry_run">离线演示运行</option></select><button className="btn primary" onClick={createRun}>创建运行</button></div>
+    {activeRun && <div className="action-message">后台运行 {activeRun.run_id} 正在执行，状态每 2 秒自动刷新。完成前不能启动其他运行。</div>}
+    {message && <div className="action-message">{message}</div>}
+    <div className="table-wrap"><table><thead><tr>{['运行 ID','场景','状态','进度','操作'].map((column) => <th key={column}>{column}</th>)}</tr></thead><tbody>{runs.length ? runs.map((run) => <tr key={run.run_id}><td className="mono">{run.run_id}</td><td>{run.scenario_id}</td><td>{run.status}{run.error?.message && <div className="muted">{run.error.message}</div>}</td><td>{run.progress?.percent ?? 0}%</td><td><button className="btn" disabled={Boolean(startingRunId) || Boolean(activeRun) || !startableStatuses.includes(run.status)} onClick={() => startRun(run.run_id)}>{actionLabel(run)}</button></td></tr>) : <tr><td colSpan="5" className="empty">暂无运行记录</td></tr>}</tbody></table></div>
+  </PageCard>
 }
 
 const MECHANISM_DEFAULTS = {

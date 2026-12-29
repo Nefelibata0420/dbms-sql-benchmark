@@ -16,10 +16,12 @@ from dbslowgen.m6_store.store import Store
 from dbslowgen.m7_analysis.report import build_report
 from dbslowgen.api.service import ApiService
 from dbslowgen.api.http import ApiHandler
+from dbslowgen.common.paths import ProjectLayout
 from http.server import ThreadingHTTPServer
-from threading import Thread
+from threading import Event, Thread
 from urllib.request import Request, urlopen
 import json
+import time
 from dbslowgen.m4_collector.sources.os_psutil import PsutilSource
 from dbslowgen.m4_collector.sources.prometheus import PrometheusSource
 from dbslowgen.m4_collector.sources.pg_stat import PostgresStatSource
@@ -390,8 +392,15 @@ def test_api_preview_and_offline_run_http_flow(tmp_path):
         request = Request(base + "/runs", data=json.dumps({"scenario_id": "smoke", "execution_mode": "dry_run"}).encode(), headers={"Content-Type": "application/json"}, method="POST")
         run = json.loads(urlopen(request).read())["data"]
         start = Request(base + "/runs/" + run["run_id"] + "/start", data=b"{}", method="POST")
-        completed = json.loads(urlopen(start).read())["data"]
-        assert completed["status"] == "completed"
+        started = json.loads(urlopen(start).read())["data"]
+        assert started["status"] == "running"
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            current = json.loads(urlopen(base + "/runs/" + run["run_id"]).read())["data"]
+            if current["status"] != "running":
+                break
+            time.sleep(0.02)
+        assert current["status"] == "completed"
         samples = json.loads(urlopen(base + "/runs/" + run["run_id"] + "/samples").read())["data"]["items"]
         assert len(samples) == 1
     finally:
@@ -427,6 +436,10 @@ def test_api_dataset_analysis_and_export_flow(tmp_path):
     scenario = service.create_scenario(load_scenario("smoke"))
     run = service.create_run({"scenario_id": scenario["scenario_id"], "execution_mode": "dry_run"})
     service.start_run(run["run_id"])
+    deadline = time.monotonic() + 5
+    while service.get_run(run["run_id"])["status"] == "running" and time.monotonic() < deadline:
+        time.sleep(0.02)
+    assert service.get_run(run["run_id"])["status"] == "completed"
 
     dataset = service.create_dataset({"source_run_ids": [run["run_id"]]})
     assert dataset["sample_count"] == 1
@@ -439,7 +452,7 @@ def test_api_dataset_analysis_and_export_flow(tmp_path):
     assert service.get_report(job["report_id"])["dataset_id"] == dataset["dataset_id"]
 
 
-def test_api_run_control_and_scenario_version_flow():
+def test_api_run_control_and_scenario_version_flow(monkeypatch):
     service = ApiService()
     created = service.create_scenario(load_scenario("smoke"))
     updated = dict(created)
@@ -455,9 +468,89 @@ def test_api_run_control_and_scenario_version_flow():
     canceled = service.cancel_run(run["run_id"])
     assert canceled["status"] == "canceled"
 
-    failed = service.create_run({"scenario_id": created["scenario_id"], "execution_mode": "unsupported"})
-    failed["status"] = "failed"
+    def fail_offline(_scenario, _path):
+        raise RuntimeError("offline failure")
+
+    monkeypatch.setattr("dbslowgen.api.service.run_offline", fail_offline)
+    failed = service.create_run({"scenario_id": created["scenario_id"], "execution_mode": "dry_run"})
+    service.start_run(failed["run_id"])
+    deadline = time.monotonic() + 5
+    while service.get_run(failed["run_id"])["status"] == "running" and time.monotonic() < deadline:
+        time.sleep(0.02)
+    failed = service.get_run(failed["run_id"])
+    assert failed["status"] == "failed"
+    assert failed["error"]["code"] == "RUN_EXECUTION_FAILED"
     assert service.retry_run(failed["run_id"])["status"] == "queued"
+
+
+def test_api_start_run_persists_running_and_runs_in_background(tmp_path, monkeypatch):
+    service = ApiService(ProjectLayout(tmp_path))
+    scenario = service.create_scenario(load_scenario("smoke"))
+    first = service.create_run({"scenario_id": scenario["scenario_id"], "execution_mode": "benchmark"})
+    second = service.create_run({"scenario_id": scenario["scenario_id"], "execution_mode": "dry_run"})
+    started = Event()
+    release = Event()
+
+    def slow_benchmark(run_scenario, store_path):
+        started.set()
+        assert release.wait(5)
+        return run_offline(run_scenario, store_path)
+
+    monkeypatch.setattr("dbslowgen.api.service.run_benchmark", slow_benchmark)
+    try:
+        response = service.start_run(first["run_id"])
+        assert response["status"] == "running"
+        assert started.wait(2)
+        state = json.loads((tmp_path / "registry" / "api-state.json").read_text(encoding="utf-8"))
+        assert state["runs"][first["run_id"]]["status"] == "running"
+        try:
+            service.start_run(second["run_id"])
+        except ValueError as exc:
+            assert "正在执行" in str(exc)
+        else:
+            raise AssertionError("第二个后台运行不应同时启动")
+    finally:
+        release.set()
+
+    deadline = time.monotonic() + 5
+    while service.get_run(first["run_id"])["status"] == "running" and time.monotonic() < deadline:
+        time.sleep(0.02)
+    assert service.get_run(first["run_id"])["status"] == "completed"
+    persisted = json.loads((tmp_path / "registry" / "api-state.json").read_text(encoding="utf-8"))
+    assert persisted["runs"][first["run_id"]]["status"] == "completed"
+
+    service.start_run(second["run_id"])
+    deadline = time.monotonic() + 5
+    while service.get_run(second["run_id"])["status"] == "running" and time.monotonic() < deadline:
+        time.sleep(0.02)
+    assert service.get_run(second["run_id"])["status"] == "completed"
+
+
+def test_api_restart_marks_interrupted_running_as_retryable(tmp_path):
+    project_layout = ProjectLayout(tmp_path)
+    project_layout.ensure_runtime_dirs()
+    run = {
+        "run_id": "run-interrupted",
+        "scenario_id": "smoke",
+        "status": "running",
+        "execution_mode": "benchmark",
+        "progress": {"total": 0, "completed": 0, "failed": 0, "percent": 0.0},
+        "current_sample_id": None,
+        "version": 1,
+        "summary": None,
+    }
+    (project_layout.registry / "api-state.json").write_text(
+        json.dumps({"scenarios": {}, "runs": {run["run_id"]: run}}, ensure_ascii=False),
+        encoding="utf-8",
+    )
+
+    service = ApiService(project_layout)
+    recovered = service.get_run(run["run_id"])
+    assert recovered["status"] == "failed"
+    assert recovered["error"]["code"] == "RUN_INTERRUPTED"
+    persisted = json.loads((project_layout.registry / "api-state.json").read_text(encoding="utf-8"))
+    assert persisted["runs"][run["run_id"]]["status"] == "failed"
+    assert service.retry_run(run["run_id"])["status"] == "queued"
 
 
 def test_offline_smoke_pipeline(tmp_path):

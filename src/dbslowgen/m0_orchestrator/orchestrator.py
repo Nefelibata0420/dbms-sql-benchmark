@@ -33,6 +33,8 @@ class Orchestrator:
                 for index in range(count):
                     level_index = self._level_index(requested_levels, index, count, spec)
                     params = self._params_at(spec, level_index)
+                    params.update(dict(self.scenario.get("fixture", {})))
+                    params.update(dict(task.get("params", {})))
                     sample_id = stable_id("sample", [
                         self.scenario["scenario_id"], self.env.env_id, mechanism_id,
                         params, repeat, index,
@@ -95,4 +97,10 @@ def validate_scenario(scenario: dict[str, Any], mechanisms: dict[str, MechanismS
                 errors.append(f"{mechanism_id} 的 levels 必须是非空列表")
             elif any(not isinstance(level, int) or level < 0 for level in levels):
                 errors.append(f"{mechanism_id} 的 levels 必须是非负整数")
+        custom_params = task.get("params", {})
+        if custom_params is not None and not isinstance(custom_params, dict):
+            errors.append(f"{mechanism_id} 的 params 必须是对象")
+        fixture = scenario.get("fixture", {})
+        if fixture is not None and not isinstance(fixture, dict):
+            errors.append("fixture 必须是对象")
     return errors

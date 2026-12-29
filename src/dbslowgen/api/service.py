@@ -28,6 +28,8 @@ from dbslowgen.m4_collector.sources.prometheus import PrometheusSource
 from dbslowgen.m0_orchestrator.orchestrator import Orchestrator, validate_scenario
 from dbslowgen.m0_orchestrator.scenario import load_env, load_mechanisms, load_scenario
 from dbslowgen.m1_env_prepare.handlers import registered_ids
+from dbslowgen.m1_env_prepare.handlers import get_handler
+from dbslowgen.m2_generator.generator import Generator
 from dbslowgen.m6_store.store import Store
 from dbslowgen.m6_store.dataset import export_records
 from dbslowgen.m7_analysis.report import build_report, write_report
@@ -257,15 +259,33 @@ class ApiService:
         scenario = self.get_scenario(scenario_id)
         if scenario is None:
             raise KeyError("场景不存在")
+        return self.preview_scenario_payload(scenario)
+
+    def preview_scenario_payload(self, scenario: dict[str, Any]) -> dict[str, Any]:
+        scenario = dict(scenario)
+        scenario.setdefault("scenario_id", "preview-scenario")
         errors = validate_scenario(scenario, self.mechanisms)
         if errors:
             return {"valid": False, "errors": errors, "sample_count": 0, "items": []}
         env = load_env(str(scenario.get("env", scenario.get("env_id", "local_pg"))))
         samples = Orchestrator(scenario, env, self.mechanisms).plan()
+        details = []
+        for sample in samples:
+            handler = get_handler(sample.mechanism_id)
+            fixture = handler.setup(sample.params, sample.sample_id)
+            generated = Generator().generate(sample, handler, fixture)
+            details.append({
+                "sample": asdict(sample),
+                "fixture": asdict(fixture),
+                "baseline_sql": [unit.sql_text for unit in generated.baseline_units],
+                "target_sql": [unit.sql_text for unit in generated.target_units],
+                "actors": [asdict(actor) for actor in handler.actors(sample.params, fixture)],
+            })
         return {
             "valid": True,
             "sample_count": len(samples),
             "items": [asdict(sample) for sample in samples],
+            "details": details,
         }
 
     def create_run(self, payload: dict[str, Any]) -> dict[str, Any]:

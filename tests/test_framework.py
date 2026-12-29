@@ -423,6 +423,22 @@ def test_api_preview_and_offline_run_http_flow(tmp_path):
         server.shutdown()
 
 
+def test_api_scenario_preview_includes_fixture_sql_and_actor_details(tmp_path):
+    service = ApiService(ProjectLayout(tmp_path))
+    preview = service.preview_scenario_payload({
+        "scenario_id": "cpu-preview",
+        "name": "CPU preview",
+        "env": "local_pg",
+        "samples_per_mechanism": 1,
+        "fixture": {"rows": 1234, "payload_bytes": 256, "category_modulus": 10, "table_prefix": "lab", "initial_sql": "ANALYZE;", "cleanup_sql": "-- cleanup"},
+        "mechanisms": [{"id": "cpu_contention", "enabled": True, "levels": [1], "params": {"n_workers": 2, "duty_cycle": 0.5}}],
+    })
+    assert preview["valid"] is True
+    detail = preview["details"][0]
+    assert detail["sample"]["params"]["n_workers"] == 2
+    assert detail["fixture"]["tables"][0].startswith("lab_cpu_contention_")
+    assert "ANALYZE" in detail["fixture"]["setup_sql"][-1]
+    assert len(detail["actors"]) == 1
 def test_api_health_reports_unavailable_dependencies_without_failing():
     health = ApiService().health()
     assert health["components"]["api"] == "healthy"

@@ -12,33 +12,43 @@ def _int(params: dict[str, Any], name: str, default: int) -> int:
     return max(1, int(params.get(name, default)))
 
 
-def _table_name(mechanism_id: str, sample_id: str | None) -> str:
+def _table_name(mechanism_id: str, sample_id: str | None, params: dict[str, Any] | None = None) -> str:
+    params = params or {}
     suffix = "shared" if not sample_id else "".join(char for char in sample_id if char.isalnum())[-12:]
-    return f"dbslowgen_{mechanism_id}_{suffix or 'shared'}"
+    prefix = str(params.get("table_prefix", "dbslowgen"))
+    return f"{prefix}_{mechanism_id}_{suffix or 'shared'}"
 
 
-def _table_sql(table: str, rows: int) -> str:
+def _table_sql(table: str, rows: int, payload_bytes: int = 128, category_modulus: int = 100) -> str:
     return f"""CREATE TABLE IF NOT EXISTS \"{table}\" (
         id BIGINT PRIMARY KEY,
         category INTEGER NOT NULL,
         payload TEXT NOT NULL
     );
     INSERT INTO \"{table}\" (id, category, payload)
-    SELECT value, (value % 100), repeat('x', 128)
+    SELECT value, (value % {category_modulus}), repeat('x', {payload_bytes})
     FROM generate_series(1, {rows}) AS values(value)
     ON CONFLICT (id) DO NOTHING;"""
 
 
 class _SqlHandler(MechanismHandler):
     def _fixture(self, params: dict[str, Any], sample_id: str | None, rows: int = 10000) -> Fixture:
-        table = _table_name(self.mechanism_id, sample_id)
+        table = _table_name(self.mechanism_id, sample_id, params)
+        payload_bytes = _int(params, "payload_bytes", 128)
+        category_modulus = _int(params, "category_modulus", 100)
+        setup_sql = [_table_sql(table, rows, payload_bytes, category_modulus)]
+        if params.get("initial_sql"):
+            setup_sql.append(str(params["initial_sql"]))
+        teardown_sql = [f'DROP TABLE IF EXISTS "{table}" CASCADE;']
+        if params.get("cleanup_sql"):
+            teardown_sql.append(str(params["cleanup_sql"]))
         return Fixture(
             mechanism_id=self.mechanism_id,
             params=dict(params),
             tables=[table],
             extra={"table_name": table},
-            setup_sql=[_table_sql(table, rows)],
-            teardown_sql=[f'DROP TABLE IF EXISTS "{table}" CASCADE;'],
+            setup_sql=setup_sql,
+            teardown_sql=teardown_sql,
         )
 
     @staticmethod
@@ -140,7 +150,11 @@ class IoContentionHandler(_SqlHandler):
         table = self._table(fixture)
         rows = _int(params, "batch_rows", 100)
         payload_bytes = _int(params, "payload_bytes", 256)
-        sql = f'UPDATE "{table}" SET payload = repeat(\'z\', {payload_bytes}) WHERE id IN (SELECT id FROM "{table}" ORDER BY id LIMIT {rows});'
+        operation = str(params.get("operation", "update"))
+        if operation == "insert":
+            sql = f'INSERT INTO "{table}" (id, category, payload) SELECT COALESCE(max(id), 0) + row_number() OVER (), 7, repeat(\'z\', {payload_bytes}) FROM generate_series(1, {rows});'
+        else:
+            sql = f'UPDATE "{table}" SET payload = repeat(\'z\', {payload_bytes}) WHERE id IN (SELECT id FROM "{table}" ORDER BY id LIMIT {rows});'
         return [SqlUnit(f"{sample_id}-target", sql, self.mechanism_id, SqlRole.TARGET, dict(params))]
 
     def actors(self, params: dict[str, Any], fixture: Fixture) -> list[Actor]:
@@ -148,12 +162,16 @@ class IoContentionHandler(_SqlHandler):
         rows = _int(params, "batch_rows", 100)
         payload_bytes = _int(params, "payload_bytes", 256)
         n_workers = _int(params, "n_workers", 1)
-        statement = (
-            f'UPDATE "{table}" SET payload = repeat(\'w\', {payload_bytes}) '
-            f'WHERE id IN (SELECT id FROM "{table}" '
-            f'WHERE id > {rows} AND id % {n_workers} = __DBSLOWGEN_WORKER_INDEX__ '
-            f'ORDER BY id LIMIT {rows});'
-        )
+        operation = str(params.get("operation", "update"))
+        if operation == "insert":
+            statement = f'INSERT INTO "{table}" (id, category, payload) SELECT COALESCE(max(id), 0) + row_number() OVER (), 7, repeat(\'w\', {payload_bytes}) FROM generate_series(1, {rows});'
+        else:
+            statement = (
+                f'UPDATE "{table}" SET payload = repeat(\'w\', {payload_bytes}) '
+                f'WHERE id IN (SELECT id FROM "{table}" '
+                f'WHERE id > {rows} AND id % {n_workers} = __DBSLOWGEN_WORKER_INDEX__ '
+                f'ORDER BY id LIMIT {rows});'
+            )
         return [Actor(actor_id="io-workers", kind=ActorKind.IO_WORKER, n_workers=n_workers, statements=[statement])]
 
 
@@ -190,17 +208,17 @@ class LockContentionHandler(_SqlHandler):
     def target_units(self, sample_id: str, params: dict[str, Any], fixture: Fixture) -> list[SqlUnit]:
         table = self._table(fixture)
         sql = f'UPDATE "{table}" SET payload = payload || \'l\' WHERE id = 1;'
-        return [SqlUnit(f"{sample_id}-target", sql, self.mechanism_id, SqlRole.TARGET, dict(params))]
+        return [
+            SqlUnit(f"{sample_id}-target-{index + 1}", sql, self.mechanism_id, SqlRole.TARGET, dict(params))
+            for index in range(_int(params, "n_waiters", 1))
+        ]
 
     def actors(self, params: dict[str, Any], fixture: Fixture) -> list[Actor]:
         table = self._table(fixture)
         return [Actor(
             actor_id="lock-holder",
             kind=ActorKind.SQL_SESSION,
-            statements=[
-                "BEGIN",
-                f'SELECT id FROM "{table}" WHERE id = 1 FOR UPDATE',
-            ],
+            statements=["BEGIN", f'SELECT id FROM "{table}" WHERE id = 1 FOR UPDATE'],
             hold_ms=_int(params, "hold_ms", 1000),
             release_sql="ROLLBACK",
         )]

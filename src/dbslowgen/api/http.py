@@ -98,6 +98,8 @@ class ApiHandler(BaseHTTPRequestHandler):
             return 200, {"items": self.service.scenario_list(), "total": len(self.service.scenario_list())}
         if method == "POST" and path == "/scenarios":
             return 201, self.service.create_scenario(_read_json(self))
+        if method == "POST" and path == "/scenarios/preview":
+            return 200, self.service.preview_scenario_payload(_read_json(self))
         if method in {"GET", "POST", "PUT"} and path.startswith("/scenarios/"):
             parts = path.split("/")
             scenario_id = parts[2]

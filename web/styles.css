@@ -134,6 +134,35 @@ tbody tr:hover { background: rgba(53, 208, 186, .05); }
 .action-message { margin: 11px 0; padding: 10px 12px; border: 1px solid rgba(53,208,186,.25); border-left: 3px solid var(--cyan); border-radius: 8px; color: var(--cyan); background: rgba(53,208,186,.08); font-size: 11px; }
 
 .scenario-form { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 13px; margin: 15px 0; padding: 15px; border: 1px solid var(--border); border-radius: 13px; background: var(--panel-soft); }
+.scenario-designer { display: grid; gap: 15px; margin: 15px 0; }
+.scenario-designer-header, .scenario-block-title { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.scenario-designer-header { padding: 16px 18px; border: 1px solid var(--border); border-radius: 13px; background: linear-gradient(180deg, rgba(23,35,59,.94), rgba(15,25,48,.94)); }
+.scenario-designer-header > div { display: grid; gap: 4px; }
+.scenario-designer-header strong { font-size: 15px; }
+.scenario-designer-header span { color: var(--muted); font-size: 11px; }
+.scenario-block { display: grid; gap: 14px; padding: 16px 18px; border: 1px solid var(--border); border-radius: 13px; background: var(--panel-soft); }
+.scenario-block-title { color: var(--text); font-size: 13px; font-weight: 700; }
+.scenario-field-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 13px; }
+.scenario-field-grid label { display: grid; gap: 7px; color: var(--muted); font-size: 11px; }
+.scenario-field-grid input, .scenario-field-grid select, .scenario-field-grid textarea { width: 100%; padding: 9px 10px; border: 1px solid var(--border); border-radius: 9px; color: var(--text); background: var(--panel-raised); outline: none; }
+.scenario-field-grid textarea { min-height: 78px; resize: vertical; }
+.scenario-field-wide { grid-column: 1 / -1; }
+.mechanism-card-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 13px; }
+.mechanism-card { display: grid; gap: 13px; padding: 14px; border: 1px solid var(--border); border-radius: 11px; background: rgba(9,18,38,.58); }
+.mechanism-card.enabled { border-color: rgba(53,208,186,.55); box-shadow: 0 0 0 1px rgba(53,208,186,.08); }
+.mechanism-card-header { display: flex; justify-content: space-between; gap: 10px; align-items: center; }
+.mechanism-card-controls, .mechanism-param-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 9px; }
+.mechanism-param-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.mechanism-card label { display: grid; gap: 5px; color: var(--muted); font-size: 10px; }
+.mechanism-card input, .mechanism-card select { width: 100%; min-width: 0; padding: 8px; border: 1px solid var(--border); border-radius: 8px; color: var(--text); background: var(--panel-raised); }
+.mechanism-card small { color: var(--muted); font-size: 9px; }
+.scenario-preview { margin-top: 15px; }
+.preview-sample { margin-top: 13px; padding: 13px; border: 1px solid var(--border); border-radius: 11px; background: var(--panel-soft); }
+.preview-sample-title { font-weight: 700; }
+.preview-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 10px; }
+.preview-grid > div { min-width: 0; }
+.preview-grid strong { display: block; margin-bottom: 5px; color: var(--muted); font-size: 10px; }
+.preview-grid pre { max-height: 180px; overflow: auto; margin: 0; padding: 10px; border-radius: 8px; background: #091226; color: #d6e2ff; font: 10px 'IBM Plex Mono', monospace; white-space: pre-wrap; }
 .scenario-form label { display: grid; gap: 7px; color: var(--muted); font-size: 11px; }
 .scenario-form input, .scenario-form select, .select-control {
   width: 100%; padding: 9px 10px; border: 1px solid var(--border); border-radius: 9px; color: var(--text); background: var(--panel-raised); outline: none;
@@ -180,6 +209,8 @@ tbody tr:hover { background: rgba(53, 208, 186, .05); }
 @media (max-width: 800px) {
   .detail-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .scenario-form { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .scenario-field-grid, .mechanism-card-grid, .preview-grid { grid-template-columns: 1fr; }
+  .mechanism-card-controls { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
 /* Scenario configuration refinements */

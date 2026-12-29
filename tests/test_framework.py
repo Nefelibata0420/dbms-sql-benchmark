@@ -1,7 +1,7 @@
 from dbslowgen.contracts.metrics import CORE_METRICS
 from dbslowgen.m0_orchestrator.scenario import load_mechanisms, load_scenario, load_env
 from dbslowgen.m0_orchestrator.orchestrator import Orchestrator, validate_scenario
-from dbslowgen.pipeline import run_offline
+from dbslowgen.pipeline import build_snapshot, run_offline
 from dbslowgen.m1_env_prepare.handlers import get_handler, registered_ids
 from dbslowgen.m1_env_prepare.preparer import EnvironmentPreparer
 from dbslowgen.contracts.actor import ActorKind
@@ -358,6 +358,22 @@ def test_m6_store_supports_queries_and_dataset_export(tmp_path):
     export_records(records, output, "json")
     assert output.exists()
     assert sample_id in output.read_text(encoding="utf-8")
+
+
+def test_sample_snapshot_persists_grafana_time_window():
+    points = [
+        MetricPoint("sample-1", "os.cpu.percent", 20.0, "baseline", 100.0, "fake"),
+        MetricPoint("sample-1", "os.cpu.percent", 80.0, "target", 130.0, "fake"),
+    ]
+
+    snapshot = build_snapshot(points)
+    grafana = snapshot["grafana"]
+
+    assert grafana["from_ts"] <= 100.0
+    assert grafana["to_ts"] >= 130.0
+    assert grafana["from"] == int(grafana["from_ts"] * 1000)
+    assert grafana["to"] == int(grafana["to_ts"] * 1000)
+    assert {window["phase"] for window in grafana["phase_windows"]} == {"baseline", "target"}
 
 
 def test_m7_report_contains_b_c_and_validity_sections():

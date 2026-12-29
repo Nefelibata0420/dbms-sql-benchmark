@@ -481,6 +481,8 @@ class ApiService:
                 if sample:
                     metrics = store.metrics(sample_id)
                     snapshot = store.get_snapshot(sample_id) or build_snapshot(metrics)
+                    if snapshot.get("grafana") is None:
+                        snapshot = build_snapshot(metrics)
                     if snapshot.get("items"):
                         store.save_snapshot(sample_id, snapshot)
                     run_data = None if run is None else {

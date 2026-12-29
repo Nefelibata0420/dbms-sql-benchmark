@@ -52,9 +52,11 @@ METRIC_DISPLAY = {
 
 def build_snapshot(points: list[Any]) -> dict[str, Any]:
     grouped: dict[str, dict[str, Any]] = {}
+    phase_timestamps: dict[str, list[float]] = {}
     for point in points:
         item = asdict(point) if hasattr(point, "__dataclass_fields__") else dict(point)
         metric = item["metric"]
+        phase_timestamps.setdefault(item["phase"], []).append(float(item["ts"]))
         grouped.setdefault(metric, {"metric": metric, **METRIC_DISPLAY.get(metric, {"name": metric, "unit": ""}), "before": None, "after": None, "before_ts": None, "after_ts": None})
         if item["phase"] == "baseline":
             grouped[metric]["before"] = item["value"]
@@ -68,7 +70,44 @@ def build_snapshot(points: list[Any]) -> dict[str, Any]:
         item["change_ratio"] = None if before in (None, 0) or after is None else (after - before) / abs(before)
         item["before_label"] = "注入前（baseline）"
         item["after_label"] = "注入后（target）"
-    return {"comparison": "baseline_vs_target", "before_phase": "baseline", "after_phase": "target", "items": list(grouped.values())}
+
+    timestamps = [timestamp for values in phase_timestamps.values() for timestamp in values]
+    grafana = {
+        "dashboard_path": "/grafana/d/dbslowgen-monitoring/dbms-sql-experiment-monitoring",
+        "org_id": "1",
+        "from": None,
+        "to": None,
+        "from_ts": None,
+        "to_ts": None,
+        "phase_windows": [
+            {
+                "phase": phase,
+                "start_ts": min(values),
+                "end_ts": max(values),
+            }
+            for phase, values in phase_timestamps.items()
+        ],
+    }
+    if timestamps:
+        start = min(timestamps) - 15
+        end = max(timestamps) + 15
+        if end - start < 60:
+            extension = (60 - (end - start)) / 2
+            start -= extension
+            end += extension
+        grafana.update({
+            "from": int(start * 1000),
+            "to": int(end * 1000),
+            "from_ts": start,
+            "to_ts": end,
+        })
+    return {
+        "comparison": "baseline_vs_target",
+        "before_phase": "baseline",
+        "after_phase": "target",
+        "items": list(grouped.values()),
+        "grafana": grafana,
+    }
 
 
 @dataclass
